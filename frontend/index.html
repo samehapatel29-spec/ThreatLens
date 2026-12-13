@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <meta name="description" content="ThreatLens helps identify suspicious URLs and phishing threats before you click.">
+
+    <title>ThreatLens — Think Before You Click</title>
+
+    <link rel="stylesheet" href="style.css">
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+    <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+
+<body>
+
+    <!-- NAVBAR -->
+    <header class="navbar">
+        <div class="nav-container">
+
+            <a href="#home" class="logo">
+                <span class="logo-icon">
+                    <i data-lucide="shield-check"></i>
+                </span>
+                Threat<span>Lens</span>
+            </a>
+
+            <nav class="nav-links" id="navLinks">
+                <a href="#home">Home</a>
+                <a href="#how-it-works">How It Works</a>
+                <a href="#about">About</a>
+            </nav>
+
+            <a href="#check-url" class="nav-button">
+                Check URL <i data-lucide="arrow-up-right"></i>
+            </a>
+
+            <button class="menu-toggle" id="menuToggle" aria-label="Open navigation">
+                <i data-lucide="menu"></i>
+            </button>
+
+        </div>
+    </header>
+
+
+    <main>
+
+        <!-- HERO -->
+        <section class="hero" id="home">
+
+            <div class="hero-container">
+
+                <div class="hero-content">
+
+                    <div class="hero-badge">
+                        <span class="status-dot"></span>
+                        INTELLIGENT LINK PROTECTION
+                    </div>
+
+                    <h1>
+                        Don't trust<br>
+                        every <span>click.</span><br>
+                        Verify first.
+                    </h1>
+
+                    <p>
+                        Phishing attacks hide behind ordinary-looking links.
+                        ThreatLens helps you identify suspicious URLs,
+                        understand potential risks and make safer decisions online.
+                    </p>
+
+                    <div class="hero-actions">
+                        <a href="#check-url" class="primary-button">
+                            Analyze a URL
+                            <i data-lucide="arrow-right"></i>
+                        </a>
+
+                        <a href="#how-it-works" class="text-button">
+                            Discover how it works
+                        </a>
+                    </div>
+
+                    <div class="hero-note">
+                        <i data-lucide="shield-check"></i>
+                        Think before you click. Stay protected.
+                    </div>
+
+                </div>
+
+
+                <!-- SECURITY VISUAL -->
+                <div class="hero-visual">
+
+                    <div class="security-card">
+
+                        <div class="card-top">
+                            <div class="card-brand">
+                                <i data-lucide="shield-check"></i>
+                                <span>ThreatLens Security</span>
+                            </div>
+
+                            <span class="live-badge">
+                                <span></span> SECURITY
+                            </span>
+                        </div>
+
+                        <div class="shield-area">
+                            <div class="shield-circle">
+                                <i data-lucide="shield-check"></i>
+                            </div>
+                        </div>
+
+                        <div class="visual-message">
+                            <h3>Your safety comes first.</h3>
+                            <p>Understand a link before trusting it.</p>
+                        </div>
+
+                        <div class="visual-divider"></div>
+
+                        <div class="visual-features">
+                            <div>
+                                <i data-lucide="scan-search"></i>
+                                <span>URL Analysis</span>
+                            </div>
+
+                            <div>
+                                <i data-lucide="brain-circuit"></i>
+                                <span>ML Detection</span>
+                            </div>
+
+                            <div>
+                                <i data-lucide="users"></i>
+                                <span>Community Intelligence</span>
+                            </div>
+                        </div>
+
+                    </div>
+
+                </div>
+
+            </div>
+
+        </section>
+
+
+        <!-- URL CHECKER -->
+        <section class="checker-section" id="check-url">
+
+            <div class="section-container">
+
+                <div class="section-heading">
+                    <span class="eyebrow">URL SECURITY CHECK</span>
+
+                    <h2>
+                        Check before<br>
+                        <span>you connect.</span>
+                    </h2>
+
+                    <p>
+                        Enter a website address to prepare it for security analysis.
+                    </p>
+                </div>
+
+
+                <div class="checker-card">
+
+                    <label for="urlInput">
+                        <i data-lucide="link"></i>
+                        Enter website URL
+                    </label>
+
+                    <form id="urlForm">
+
+                        <div class="input-wrapper">
+
+                            <i data-lucide="globe"></i>
+
+                            <input
+                                type="url"
+                                id="urlInput"
+                                placeholder="https://example.com"
+                                required
+                                autocomplete="url"
+                            >
+
+                            <button type="submit" id="checkButton">
+                                Check URL
+                                <i data-lucide="arrow-right"></i>
+                            </button>
+
+                        </div>
+
+                    </form>
+
+                    <div class="checker-info">
+                        <i data-lucide="info"></i>
+                        <span>
+                            Actual threat analysis will be available after backend integration.
+                        </span>
+                    </div>
+
+                    <div id="resultArea" class="result-area" aria-live="polite"></div>
+
+                </div>
+
+            </div>
+
+        </section>
+
+
+        <!-- HOW IT WORKS -->
+        <section class="how-section" id="how-it-works">
+
+            <div class="section-container">
+
+                <div class="section-heading">
+                    <span class="eyebrow">HOW IT WORKS</span>
+
+                    <h2>
+                        Three steps.<br>
+                        <span>Smarter protection.</span>
+                    </h2>
+
+                    <p>
+                        ThreatLens combines URL analysis and machine learning
+                        to help users understand potential online threats.
+                    </p>
+                </div>
+
+
+                <div class="steps-grid">
+
+                    <article class="step-card">
+                        <span class="step-number">01</span>
+
+                        <div class="step-icon">
+                            <i data-lucide="scan-search"></i>
+                        </div>
+
+                        <h3>URL Analysis</h3>
+
+                        <p>
+                            Examine URL characteristics, domain structure
+                            and suspicious patterns.
+                        </p>
+
+                        <span class="step-label">ANALYZE</span>
+                    </article>
+
+
+                    <article class="step-card">
+                        <span class="step-number">02</span>
+
+                        <div class="step-icon">
+                            <i data-lucide="brain-circuit"></i>
+                        </div>
+
+                        <h3>ML-Based Detection</h3>
+
+                        <p>
+                            Evaluate available URL features using
+                            machine learning and threat intelligence.
+                        </p>
+
+                        <span class="step-label">DETECT</span>
+                    </article>
+
+
+                    <article class="step-card">
+                        <span class="step-number">03</span>
+
+                        <div class="step-icon">
+                            <i data-lucide="shield-check"></i>
+                        </div>
+
+                        <h3>Threat Classification</h3>
+
+                        <p>
+                            Present a security classification with
+                            understandable explanations.
+                        </p>
+
+                        <span class="step-label">PROTECT</span>
+                    </article>
+
+                </div>
+
+            </div>
+
+        </section>
+
+
+        <!-- RESULTS -->
+        <section class="results-section">
+
+            <div class="section-container">
+
+                <div class="section-heading">
+                    <span class="eyebrow">UNDERSTAND THE RESULTS</span>
+
+                    <h2>
+                        Know what<br>
+                        <span>you're dealing with.</span>
+                    </h2>
+
+                    <p>
+                        Every classification should come with a clear explanation.
+                    </p>
+                </div>
+
+
+                <div class="results-grid">
+
+                    <article class="result-card legitimate">
+
+                        <div class="result-header">
+                            <div class="result-icon">
+                                <i data-lucide="check-circle"></i>
+                            </div>
+                            <span>LEGITIMATE</span>
+                        </div>
+
+                        <h3>No known threat detected</h3>
+
+                        <p>
+                            No known suspicious indicators were identified
+                            by the analysis.
+                        </p>
+
+                        <div class="result-reason">
+                            <i data-lucide="info"></i>
+                            <span>
+                                A clean result does not guarantee complete safety.
+                            </span>
+                        </div>
+
+                    </article>
+
+
+                    <article class="result-card suspicious">
+
+                        <div class="result-header">
+                            <div class="result-icon">
+                                <i data-lucide="alert-triangle"></i>
+                            </div>
+                            <span>SUSPICIOUS</span>
+                        </div>
+
+                        <h3>Potential warning signs</h3>
+
+                        <p>
+                            The URL contains characteristics that may
+                            require additional attention.
+                        </p>
+
+                        <div class="result-reason">
+                            <i data-lucide="info"></i>
+                            <span>
+                                Reasons may include unusual domain structure
+                                or suspicious keywords.
+                            </span>
+                        </div>
+
+                    </article>
+
+
+                    <article class="result-card phishing">
+
+                        <div class="result-header">
+                            <div class="result-icon">
+                                <i data-lucide="shield-alert"></i>
+                            </div>
+                            <span>PHISHING</span>
+                        </div>
+
+                        <h3>Potential phishing threat</h3>
+
+                        <p>
+                            Indicators associated with malicious or
+                            impersonating websites may be detected.
+                        </p>
+
+                        <div class="result-reason">
+                            <i data-lucide="info"></i>
+                            <span>
+                                Reasons may include a known malicious
+                                domain or impersonation indicators.
+                            </span>
+                        </div>
+
+                    </article>
+
+                </div>
+
+                <p class="disclaimer">
+                    Illustrative examples only. These cards do not represent
+                    actual URL scan results.
+                </p>
+
+            </div>
+
+        </section>
+
+
+        <!-- ABOUT -->
+        <section class="about-section" id="about">
+
+            <div class="section-container">
+
+                <div class="about-content">
+
+                    <div class="about-icon">
+                        <i data-lucide="shield-check"></i>
+                    </div>
+
+                    <span class="eyebrow">ABOUT THREATLENS</span>
+
+                    <h2>
+                        Protecting users<br>
+                        in a world of <span>hidden threats.</span>
+                    </h2>
+
+                    <p>
+                        ThreatLens is a cybersecurity project focused on
+                        identifying phishing links and suspicious QR destinations.
+                        It combines URL analysis, machine learning and
+                        community feedback to make digital threat awareness
+                        more accessible.
+                    </p>
+
+                </div>
+
+            </div>
+
+        </section>
+
+    </main>
+
+
+    <!-- FOOTER -->
+    <footer class="footer">
+
+        <div class="section-container">
+
+            <div class="footer-main">
+
+                <div class="footer-brand">
+
+                    <a href="#home" class="logo">
+                        <span class="logo-icon">
+                            <i data-lucide="shield-check"></i>
+                        </span>
+                        Threat<span>Lens</span>
+                    </a>
+
+                    <p>
+                        Protects you before you click.
+                        Explains why. Gets smarter from the community.
+                    </p>
+
+                </div>
+
+
+                <div class="footer-links">
+                    <span>EXPLORE</span>
+                    <a href="#home">Home</a>
+                    <a href="#how-it-works">How It Works</a>
+                    <a href="#about">About</a>
+                    <a href="#check-url">Check URL</a>
+                </div>
+
+            </div>
+
+
+            <div class="footer-bottom">
+                <p>© 2026 ThreatLens. All rights reserved.</p>
+                <p>Built for a safer digital experience.</p>
+            </div>
+
+        </div>
+
+    </footer>
+
+
+    <script src="script.js"></script>
+
+</body>
+</html>
