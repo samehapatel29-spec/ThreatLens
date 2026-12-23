@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html>
+
+    <head>
+  <meta charset="UTF-8">
+  <title>ThreatLens</title>
+  <style>
+    body {
+      width: 300px;
+      padding: 15px;
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      background: #f8f9fa;
+      margin: 0;
+    }
+    h3 { margin: 0 0 6px 0; color: #1a73e8; }
+    p.sub { margin: 0 0 12px 0; font-size: 12px; color: #5f6368; }
+    button {
+      width: 100%;
+      padding: 9px;
+      background: #1a73e8;
+      color: white;
+      border: none;
+      border-radius: 6px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: #1557b0; }
+    #result {
+      margin-top: 12px;
+      padding: 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      display: none;
+      word-break: break-word;
+    }
+    .safe { background: #e6f4ea; color: #137333; border: 1px solid #ceead6; }
+    .warn { background: #fef7e0; color: #b06000; border: 1px solid #feefc3; }
+    .danger { background: #fce8e6; color: #c5221f; border: 1px solid #fad2cf; }
+    ul { margin: 6px 0 0 16px; padding: 0; }
+  </style>
+</head>
+<body>
+  <h3>ThreatLens</h3>
+  <p class="sub">Real-time phishing & URL threat scanner</p>
+  <button id="scanBtn">Scan Current Page</button>
+  <div id="result"></div>
+  <script src="popup.js"></script>
+</body>
+</html>

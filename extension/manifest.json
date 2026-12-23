@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "ThreatLens",
+  "version": "1.0",
+  "description": "Detects fraud links, suspicious QR codes, and scams.",
+  "action": {
+    "default_popup": "popup.html"
+  },
+  "permissions": ["activeTab"]
+}
