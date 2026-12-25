@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Allows cleartext HTTP strictly for local development against a FastAPI server
+    (e.g. Android Emulator http://10.0.2.2:8000 or a LAN IP on your local network).
+    Restrict to HTTPS-only before production release.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
