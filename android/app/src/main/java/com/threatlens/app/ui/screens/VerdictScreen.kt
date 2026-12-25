@@ -1,27 +1,31 @@
 package com.threatlens.app.ui.screens
 
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -32,72 +36,104 @@ import com.threatlens.app.model.AnalysisResponse
 import com.threatlens.app.model.Reason
 import com.threatlens.app.model.Verdict
 import com.threatlens.app.ui.components.BrandHeader
+import com.threatlens.app.ui.components.ElevatedSurfaceCard
 import com.threatlens.app.ui.components.InfoRow
+import com.threatlens.app.ui.components.PrimaryCtaButton
 import com.threatlens.app.ui.components.ReasonCard
+import com.threatlens.app.ui.components.ResponsiveContentColumn
+import com.threatlens.app.ui.components.SecondaryOutlineButton
 import com.threatlens.app.ui.components.SectionCard
+import com.threatlens.app.ui.components.StatusPill
 import com.threatlens.app.ui.components.ThreatLensShieldBadge
 import com.threatlens.app.ui.components.verdictSymbol
+import com.threatlens.app.ui.theme.AppBackground
+import com.threatlens.app.ui.theme.BorderSubtle
+import com.threatlens.app.ui.theme.CardSurface
+import com.threatlens.app.ui.theme.SoftSurface
+import com.threatlens.app.ui.theme.TextPrimary
+import com.threatlens.app.ui.theme.TextSecondary
 import com.threatlens.app.ui.theme.ThreatLensTheme
 import com.threatlens.app.ui.theme.VerdictDangerousAccent
-import com.threatlens.app.ui.theme.VerdictDangerousContainer
-import com.threatlens.app.ui.theme.VerdictDangerousDarkContainer
+import com.threatlens.app.ui.theme.VerdictDangerousBorder
+import com.threatlens.app.ui.theme.VerdictDangerousIcon
+import com.threatlens.app.ui.theme.VerdictDangerousSurface
 import com.threatlens.app.ui.theme.VerdictSafeAccent
-import com.threatlens.app.ui.theme.VerdictSafeContainer
-import com.threatlens.app.ui.theme.VerdictSafeDarkContainer
+import com.threatlens.app.ui.theme.VerdictSafeBorder
+import com.threatlens.app.ui.theme.VerdictSafeIcon
+import com.threatlens.app.ui.theme.VerdictSafeSurface
 import com.threatlens.app.ui.theme.VerdictSuspiciousAccent
-import com.threatlens.app.ui.theme.VerdictSuspiciousContainer
-import com.threatlens.app.ui.theme.VerdictSuspiciousDarkContainer
+import com.threatlens.app.ui.theme.VerdictSuspiciousBorder
+import com.threatlens.app.ui.theme.VerdictSuspiciousIcon
+import com.threatlens.app.ui.theme.VerdictSuspiciousSurface
 import com.threatlens.app.ui.theme.VerdictUnknownAccent
-import com.threatlens.app.ui.theme.VerdictUnknownContainer
-import com.threatlens.app.ui.theme.VerdictUnknownDarkContainer
+import com.threatlens.app.ui.theme.VerdictUnknownBorder
+import com.threatlens.app.ui.theme.VerdictUnknownIcon
+import com.threatlens.app.ui.theme.VerdictUnknownSurface
 import java.util.Locale
 
 private data class VerdictPresentation(
+    val badgeText: String,
     val title: String,
     val subtitle: String,
-    val bannerMessage: String,
+    val calloutTitle: String,
+    val calloutMessage: String,
     val accent: Color,
-    val container: Color,
+    val iconColor: Color,
+    val surfaceColor: Color,
+    val borderColor: Color,
 )
 
-@Composable
-private fun verdictPresentation(verdict: Verdict, statusNote: String?): VerdictPresentation {
-    val isDark = isSystemInDarkTheme()
-    return when (verdict) {
+private fun verdictPresentation(verdict: Verdict, statusNote: String?): VerdictPresentation =
+    when (verdict) {
         Verdict.NO_THREAT_DETECTED -> VerdictPresentation(
+            badgeText = "LOW RISK",
             title = "No Threat Detected",
-            subtitle = "ThreatLens did not find phishing indicators for this URL.",
-            bannerMessage = "Even when no threat is detected, always double-check the domain before entering passwords or payment information.",
+            subtitle = "ThreatLens found no phishing indicators for this link.",
+            calloutTitle = "Stay mindful online",
+            calloutMessage = "Even when no threat is detected, verify the domain spelling before entering passwords or payment information.",
             accent = VerdictSafeAccent,
-            container = if (isDark) VerdictSafeDarkContainer else VerdictSafeContainer,
+            iconColor = VerdictSafeIcon,
+            surfaceColor = VerdictSafeSurface,
+            borderColor = VerdictSafeBorder,
         )
 
         Verdict.SUSPICIOUS -> VerdictPresentation(
+            badgeText = "CAUTION ADVISED",
             title = "Suspicious URL",
-            subtitle = "This link shows risk signals that deserve extra caution.",
-            bannerMessage = "Do not enter sensitive information on this website unless you independently verify it is genuine.",
+            subtitle = "This link shows risk signals that require extra caution.",
+            calloutTitle = "Proceed with caution",
+            calloutMessage = "Avoid entering passwords, OTPs, or financial details unless you independently confirm this site is authentic.",
             accent = VerdictSuspiciousAccent,
-            container = if (isDark) VerdictSuspiciousDarkContainer else VerdictSuspiciousContainer,
+            iconColor = VerdictSuspiciousIcon,
+            surfaceColor = VerdictSuspiciousSurface,
+            borderColor = VerdictSuspiciousBorder,
         )
 
         Verdict.DANGEROUS -> VerdictPresentation(
+            badgeText = "HIGH RISK",
             title = "Dangerous URL",
-            subtitle = "High phishing risk detected. Do not visit this website.",
-            bannerMessage = "Strong warning: Visiting this URL may expose your passwords, personal information, or financial accounts. Close or ignore this link.",
+            subtitle = "Strong phishing risk detected. Do not visit this website.",
+            calloutTitle = "Do not open this link",
+            calloutMessage = "Visiting this URL may expose your passwords, personal data, or financial accounts. Close or ignore this link immediately.",
             accent = VerdictDangerousAccent,
-            container = if (isDark) VerdictDangerousDarkContainer else VerdictDangerousContainer,
+            iconColor = VerdictDangerousIcon,
+            surfaceColor = VerdictDangerousSurface,
+            borderColor = VerdictDangerousBorder,
         )
 
         Verdict.UNKNOWN -> VerdictPresentation(
+            badgeText = "UNVERIFIED",
             title = "Unable to Verify",
             subtitle = "ThreatLens could not confirm whether this URL is safe.",
-            bannerMessage = statusNote
-                ?: "This link could not be verified. Never assume an unverified link is safe — proceed only if you trust the source.",
+            calloutTitle = "Do not treat this link as safe",
+            calloutMessage = statusNote
+                ?: "This link could not be verified right now. Never assume an unverified URL is safe — proceed only if you fully trust the sender.",
             accent = VerdictUnknownAccent,
-            container = if (isDark) VerdictUnknownDarkContainer else VerdictUnknownContainer,
+            iconColor = VerdictUnknownIcon,
+            surfaceColor = VerdictUnknownSurface,
+            borderColor = VerdictUnknownBorder,
         )
     }
-}
 
 @Composable
 fun VerdictScreen(
@@ -111,161 +147,234 @@ fun VerdictScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = AppBackground,
+        bottomBar = {
+            Surface(color = CardSurface) {
+                Column {
+                    HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
+                    ResponsiveContentColumn(
+                        modifier = Modifier
+                            .navigationBarsPadding()
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (response.verdict == Verdict.UNKNOWN) {
+                            SecondaryOutlineButton(
+                                text = "Retry Analysis",
+                                onClick = onRetry,
+                            )
+                        }
+                        PrimaryCtaButton(
+                            text = "Check Another URL",
+                            onClick = onCheckAnother,
+                        )
+                    }
+                }
+            }
+        },
     ) { innerPadding ->
-        Column(
+        ResponsiveContentColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 24.dp),
+                .padding(horizontal = 20.dp, vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            BrandHeader()
+            BrandHeader(showStatusPill = false)
 
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                color = presentation.container,
+            // Verdict Hero Card (white surface with subtle verdict-colored border & halo)
+            ElevatedSurfaceCard(
+                cornerRadius = 22.dp,
+                borderColor = presentation.borderColor,
+                containerColor = CardSurface,
+                shadowElevation = 6.dp,
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 24.dp),
+                        .padding(horizontal = 24.dp, vertical = 26.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     ThreatLensShieldBadge(
                         symbol = verdictSymbol(response.verdict),
-                        backgroundColor = presentation.accent,
+                        backgroundColor = presentation.iconColor,
                         symbolColor = Color.White,
+                        haloColor = presentation.surfaceColor,
                         size = 76.dp,
+                    )
+
+                    StatusPill(
+                        text = presentation.badgeText,
+                        containerColor = presentation.surfaceColor,
+                        contentColor = presentation.accent,
+                        borderColor = presentation.borderColor,
+                        dotColor = presentation.iconColor,
                     )
 
                     Text(
                         text = presentation.title,
                         style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = TextPrimary,
                         textAlign = TextAlign.Center,
                     )
 
                     Text(
                         text = presentation.subtitle,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = TextSecondary,
                         textAlign = TextAlign.Center,
                     )
                 }
             }
 
+            // Semantic callout card
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 1.dp,
+                shape = RoundedCornerShape(16.dp),
+                color = presentation.surfaceColor,
+                border = BorderStroke(1.dp, presentation.borderColor),
             ) {
-                Text(
-                    text = presentation.bannerMessage,
+                Row(
                     modifier = Modifier.padding(16.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (response.verdict == Verdict.DANGEROUS || response.verdict == Verdict.UNKNOWN) {
-                        FontWeight.Medium
-                    } else {
-                        FontWeight.Normal
-                    },
-                    color = if (response.verdict == Verdict.DANGEROUS) {
-                        VerdictDangerousAccent
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                )
-            }
-
-            SectionCard(title = "Checked URL") {
-                Text(
-                    text = submittedUrl,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            if (response.score != null) {
-                val clamped = response.score.coerceIn(0.0, 1.0)
-                val percent = (clamped * 100).toInt()
-                SectionCard(title = "Risk Score") {
-                    Text(
-                        text = String.format(Locale.US, "%d%%  (%.4f)", percent, clamped),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = presentation.accent,
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    LinearProgressIndicator(
-                        progress = { clamped.toFloat() },
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(10.dp),
-                        color = presentation.accent,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            .width(4.dp)
+                            .height(44.dp)
+                            .background(
+                                color = presentation.iconColor,
+                                shape = RoundedCornerShape(4.dp),
+                            ),
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = presentation.calloutTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = presentation.accent,
+                        )
+                        Text(
+                            text = presentation.calloutMessage,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextPrimary,
+                        )
+                    }
+                }
+            }
+
+            // Checked URL card
+            SectionCard(title = "Checked URL") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = SoftSurface,
+                    border = BorderStroke(1.dp, BorderSubtle),
+                ) {
                     Text(
-                        text = "0% indicates lowest predicted risk; 100% indicates highest predicted risk.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = submittedUrl,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
 
+            // Risk score card (only shown when backend returned a numeric score)
+            if (response.score != null) {
+                val clamped = response.score.coerceIn(0.0, 1.0)
+                val percent = (clamped * 100).toInt()
+                SectionCard(
+                    title = "Risk Score",
+                    trailing = {
+                        Text(
+                            text = String.format(Locale.US, "%d%%", percent),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = presentation.accent,
+                        )
+                    },
+                ) {
+                    LinearProgressIndicator(
+                        progress = { clamped.toFloat() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(8.dp)),
+                        color = presentation.iconColor,
+                        trackColor = SoftSurface,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Lower risk (0%)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                        )
+                        Text(
+                            text = String.format(Locale.US, "Raw: %.4f", clamped),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                        )
+                    }
+                }
+            }
+
+            // Detected signal reasons
             if (response.reasons.isNotEmpty()) {
-                SectionCard(title = "Detected Signals") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionCard(
+                    title = "Detected Signals",
+                    trailing = {
+                        StatusPill(
+                            text = "${response.reasons.size}",
+                            containerColor = presentation.surfaceColor,
+                            contentColor = presentation.accent,
+                            borderColor = presentation.borderColor,
+                        )
+                    },
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         response.reasons.forEach { reason ->
-                            ReasonCard(reason = reason, accentColor = presentation.accent)
+                            ReasonCard(
+                                reason = reason,
+                                accentColor = presentation.accent,
+                                badgeBackground = presentation.surfaceColor,
+                                badgeBorder = presentation.borderColor,
+                            )
                         }
                     }
                 }
             }
 
+            // Analysis details card
             SectionCard(title = "Analysis Details") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    InfoRow(label = "Verdict Code", value = response.verdict.apiValue)
-                    InfoRow(label = "Model Version", value = response.modelVersion)
-                    InfoRow(label = "Request ID", value = response.requestId)
+                Column {
+                    InfoRow(
+                        label = "Verdict Code",
+                        value = response.verdict.apiValue,
+                        showDivider = true,
+                    )
+                    InfoRow(
+                        label = "Model Version",
+                        value = response.modelVersion,
+                        showDivider = true,
+                    )
+                    InfoRow(
+                        label = "Request ID",
+                        value = response.requestId,
+                        showDivider = false,
+                    )
                 }
             }
 
-            if (response.verdict == Verdict.UNKNOWN) {
-                OutlinedButton(
-                    onClick = onRetry,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp),
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Text("Retry Analysis")
-                }
-            }
-
-            Button(
-                onClick = onCheckAnother,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                ),
-            ) {
-                Text(
-                    text = "Check Another URL",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
+            Spacer(modifier = Modifier.height(4.dp))
         }
     }
 }
