@@ -12,6 +12,7 @@ from sklearn.metrics import (
 )
 
 from backend.feature_extraction import extract_features, FEATURE_NAMES
+from backend.predict import MODEL_PATH
 
 
 # Dataset location
@@ -106,14 +107,14 @@ def train_model():
     print(classification_report(y_test, predictions))
 
     # Save trained model and feature order
-    Path("models").mkdir(exist_ok=True)
+    MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
 
     joblib.dump(
         {
             "model": model,
             "feature_names": FEATURE_NAMES
         },
-        "models/phishing_model.joblib"
+        MODEL_PATH
     )
 
     print("\nModel saved successfully!")

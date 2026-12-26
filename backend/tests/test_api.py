@@ -312,6 +312,30 @@ def test_prediction_exception_returns_unknown():
     assert "internal boom" not in response.text
 
 
+def test_prediction_timeout_returns_unknown():
+    with patch("backend.main.predict_url", side_effect=TimeoutError("inference timed out")):
+        response = client.post("/api/v1/analyze", json=_payload("https://example.com/login"))
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["verdict"] == "UNKNOWN"
+    assert body["score"] is None
+    assert body["model_version"] == "unavailable"
+    assert body["reasons"] == []
+
+
+def test_prediction_server_error_returns_unknown():
+    with patch("backend.main.predict_url", side_effect=ConnectionError("inference server error")):
+        response = client.post("/api/v1/analyze", json=_payload("https://example.com/login"))
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["verdict"] == "UNKNOWN"
+    assert body["score"] is None
+    assert body["model_version"] == "unavailable"
+    assert body["reasons"] == []
+
+
 def test_feature_extraction_value_error_returns_unknown_not_400():
     def fake_predict(url):
         # Simulate extract_features raising ValueError during inference.
