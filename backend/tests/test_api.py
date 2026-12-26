@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from backend import main
 from backend.feature_extraction import extract_features
@@ -95,9 +96,49 @@ def test_ip_host_emits_supported_reason():
     assert body["reasons"] == [
         {
             "code": "IP_HOST",
-            "label": "The link uses a raw IP address instead of a domain name.",
+            "label": "IP address used as hostname",
         }
     ]
+
+
+@pytest.mark.parametrize(
+    ("code", "expected_label"),
+    [
+        ("IP_HOST", "IP address used as hostname"),
+        ("NO_HTTPS", "Connection does not use HTTPS"),
+        ("AT_SYMBOL", "URL contains an @ symbol"),
+        ("SUSPICIOUS_KEYWORDS", "URL contains suspicious keywords"),
+    ],
+)
+def test_valid_reason_codes_and_labels(code, expected_label):
+    assert main.REASON_LABELS[code] == expected_label
+    reason = main.Reason(code=code, label=main.REASON_LABELS[code])
+    assert reason.code == code
+    assert reason.label == expected_label
+
+    response = main.AnalysisResponse(
+        request_id="req-reason-test",
+        verdict="UNKNOWN",
+        score=0.5,
+        model_version="unverified",
+        reasons=[reason],
+    )
+    assert response.reasons == [reason]
+
+
+@pytest.mark.parametrize(
+    "legacy_code",
+    [
+        "TYPOSQUATTING_BRAND",
+        "RECENT_DOMAIN_AGE",
+        "NO_HTTPS_SENSITIVE",
+        "UNKNOWN_REASON",
+    ],
+)
+def test_outdated_reason_codes_rejected(legacy_code):
+    assert legacy_code not in main.REASON_LABELS
+    with pytest.raises(ValidationError):
+        main.Reason(code=legacy_code, label="Unsupported reason")
 
 
 def test_ipv6_host_emits_ip_host_reason():

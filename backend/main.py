@@ -103,10 +103,17 @@ Verdict = Literal[
 
 ReasonCode = Literal[
     "IP_HOST",
-    "TYPOSQUATTING_BRAND",
-    "RECENT_DOMAIN_AGE",
-    "NO_HTTPS_SENSITIVE",
+    "NO_HTTPS",
+    "AT_SYMBOL",
+    "SUSPICIOUS_KEYWORDS",
 ]
+
+REASON_LABELS: dict[ReasonCode, str] = {
+    "IP_HOST": "IP address used as hostname",
+    "NO_HTTPS": "Connection does not use HTTPS",
+    "AT_SYMBOL": "URL contains an @ symbol",
+    "SUSPICIOUS_KEYWORDS": "URL contains suspicious keywords",
+}
 
 
 class URLRequest(BaseModel):
@@ -323,7 +330,7 @@ def _build_reasons(is_ip_host: bool) -> List[Reason]:
         reasons.append(
             Reason(
                 code="IP_HOST",
-                label="The link uses a raw IP address instead of a domain name.",
+                label=REASON_LABELS["IP_HOST"],
             )
         )
 
