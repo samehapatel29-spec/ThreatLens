@@ -1,3 +1,4 @@
+import os
 import pandas as pd
 import joblib
 
@@ -12,18 +13,33 @@ from sklearn.metrics import (
 )
 
 from backend.feature_extraction import extract_features, FEATURE_NAMES
-from backend.predict import MODEL_PATH
+from backend.predict import MODEL_PATH, validate_model_version
 
 
 # Dataset location
 DATASET_PATH = Path("dataset/urls.csv")
+
+# Environment variable providing the explicit artifact version
+MODEL_VERSION_ENV_VAR = "THREATLENS_MODEL_VERSION"
 
 # Expected dataset columns
 URL_COLUMN = "url"
 LABEL_COLUMN = "label"
 
 
+def get_model_version() -> str:
+    raw_version = os.getenv(MODEL_VERSION_ENV_VAR)
+    if raw_version is None or not raw_version.strip():
+        raise ValueError(
+            f"Environment variable '{MODEL_VERSION_ENV_VAR}' must be set "
+            "to a valid model version before training."
+        )
+    return validate_model_version(raw_version)
+
+
 def train_model():
+
+    model_version = get_model_version()
 
     print("Loading dataset...")
 
@@ -112,7 +128,8 @@ def train_model():
     joblib.dump(
         {
             "model": model,
-            "feature_names": FEATURE_NAMES
+            "feature_names": FEATURE_NAMES,
+            "model_version": model_version,
         },
         MODEL_PATH
     )

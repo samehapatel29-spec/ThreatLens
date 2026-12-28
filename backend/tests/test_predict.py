@@ -1,3 +1,4 @@
+import joblib
 from pathlib import Path
 from unittest.mock import patch
 
@@ -251,3 +252,122 @@ def test_predict_url_legitimate_and_optional_model_version(tmp_path, monkeypatch
         "phishing_probability": 0.12344,
         "model_version": "rf-candidate-v1",
     }
+
+
+# --------------------------------------------------
+# Model Version Validation & Artifact Metadata
+# --------------------------------------------------
+
+@pytest.mark.parametrize(
+    "raw_version, expected",
+    [
+        ("rf-2026-12-28", "rf-2026-12-28"),
+        ("  v1.0.0_rc1  ", "v1.0.0_rc1"),
+    ],
+)
+def test_get_model_version_accepts_valid_env_value(monkeypatch, raw_version, expected):
+    monkeypatch.setenv(train_model.MODEL_VERSION_ENV_VAR, raw_version)
+    assert train_model.get_model_version() == expected
+
+
+@pytest.mark.parametrize(
+    "bad_version",
+    [
+        None,
+        "",
+        "   ",
+        "bad version!",
+        "v1/../../etc",
+        "v" * 65,
+    ],
+)
+def test_get_model_version_rejects_missing_or_invalid_env_value(monkeypatch, bad_version):
+    if bad_version is None:
+        monkeypatch.delenv(train_model.MODEL_VERSION_ENV_VAR, raising=False)
+    else:
+        monkeypatch.setenv(train_model.MODEL_VERSION_ENV_VAR, bad_version)
+
+    with pytest.raises(ValueError):
+        train_model.get_model_version()
+
+
+@pytest.mark.parametrize(
+    "invalid_version",
+    ["", "   ", "bad version!", "v" * 65, 123, None],
+)
+def test_invalid_artifact_model_version_falls_back_to_unverified(
+    tmp_path, monkeypatch, invalid_version
+):
+    fake_path = _fake_model_path(tmp_path)
+    monkeypatch.setattr(predict, "MODEL_PATH", fake_path)
+
+    artifact = _valid_artifact(prediction=0, probs=(0.9, 0.1), classes=(0, 1))
+    artifact["model_version"] = invalid_version
+
+    with patch("backend.predict.joblib.load", return_value=artifact):
+        result = predict.predict_url("https://example.com")
+        response = client.post(
+            "/api/v1/analyze",
+            json={"url": "https://example.com", "client_version": "0.1.0"},
+        )
+
+    assert "model_version" not in result
+    assert response.status_code == 200
+    assert response.json()["model_version"] == "unverified"
+
+
+def test_train_model_saves_configured_model_version_end_to_end(tmp_path, monkeypatch):
+    dataset_file = tmp_path / "urls.csv"
+    dataset_file.write_text(
+        "\n".join(
+            [
+                "url,label",
+                "https://example.com,0",
+                "https://example.org/about,0",
+                "https://docs.example.net,0",
+                "https://www.example.edu,0",
+                "https://blog.example.com/news,0",
+                "http://192.168.1.1/login,1",
+                "http://10.0.0.1/verify/account,1",
+                "http://secure-login.example.test/password,1",
+                "http://update-banking.example.test/confirm,1",
+                "http://free-bonus.example.test/signin,1",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    model_file = tmp_path / "models" / "phishing_model.joblib"
+
+    monkeypatch.setenv(train_model.MODEL_VERSION_ENV_VAR, "rf-test-v1.0")
+    monkeypatch.setattr(train_model, "DATASET_PATH", dataset_file)
+    monkeypatch.setattr(train_model, "MODEL_PATH", model_file)
+    monkeypatch.setattr(predict, "MODEL_PATH", model_file)
+
+    train_model.train_model()
+
+    saved = joblib.load(model_file)
+    assert set(saved.keys()) == {"model", "feature_names", "model_version"}
+    assert saved["feature_names"] == FEATURE_NAMES
+    assert saved["model_version"] == "rf-test-v1.0"
+
+    result = predict.predict_url("https://example.com")
+    assert result["model_version"] == "rf-test-v1.0"
+    assert "url" not in result
+
+    response = client.post(
+        "/api/v1/analyze",
+        json={"url": "https://example.com", "client_version": "0.1.0"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["model_version"] == "rf-test-v1.0"
+    # Thresholds remain None (intentional) -> verdict stays fail-safe UNKNOWN.
+    assert body["verdict"] == "UNKNOWN"
+
+
+def test_train_model_fails_before_loading_dataset_when_version_missing(tmp_path, monkeypatch):
+    monkeypatch.delenv(train_model.MODEL_VERSION_ENV_VAR, raising=False)
+    monkeypatch.setattr(train_model, "DATASET_PATH", tmp_path / "missing.csv")
+
+    with pytest.raises(ValueError, match="THREATLENS_MODEL_VERSION"):
+        train_model.train_model()

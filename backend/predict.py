@@ -1,3 +1,4 @@
+import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -10,10 +11,25 @@ from backend.feature_extraction import FEATURE_NAMES, extract_features
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MODEL_PATH = REPO_ROOT / "models" / "phishing_model.joblib"
+MODEL_VERSION_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
 
 _CACHE_LOCK = threading.Lock()
 _cached_artifact: dict[str, Any] | None = None
 _cached_model_path: Path | None = None
+
+
+def validate_model_version(version: Any) -> str:
+    """Validate and normalize an explicit model version identifier."""
+    if not isinstance(version, str):
+        raise ValueError("Model version must be a string.")
+
+    normalized = version.strip()
+    if not MODEL_VERSION_RE.match(normalized):
+        raise ValueError(
+            "Invalid model version. Use 1-64 characters containing only "
+            "letters, digits, '.', '_', or '-'."
+        )
+    return normalized
 
 
 def clear_model_cache() -> None:
@@ -81,8 +97,10 @@ def _validate_artifact(saved_data: Any) -> dict[str, Any]:
     }
 
     model_version = saved_data.get("model_version")
-    if isinstance(model_version, str) and model_version.strip():
-        artifact["model_version"] = model_version.strip()
+    if isinstance(model_version, str):
+        normalized_version = model_version.strip()
+        if MODEL_VERSION_RE.match(normalized_version):
+            artifact["model_version"] = normalized_version
 
     return artifact
 
