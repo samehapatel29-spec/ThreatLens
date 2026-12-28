@@ -33,6 +33,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -73,7 +75,17 @@ fun UrlInputScreen(
     modifier: Modifier = Modifier,
 ) {
     var showServerSettings by remember { mutableStateOf(false) }
+    var clipboardNotice by remember { mutableStateOf<String?>(null) }
     val clipboardManager = LocalClipboardManager.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    fun submitUrl() {
+        clipboardNotice = null
+        focusManager.clearFocus()
+        keyboardController?.hide()
+        onAnalyzeClick()
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -133,7 +145,12 @@ fun UrlInputScreen(
                         }
 
                         if (urlText.isNotEmpty()) {
-                            TextButton(onClick = { onUrlChanged("") }) {
+                            TextButton(
+                                onClick = {
+                                    clipboardNotice = null
+                                    onUrlChanged("")
+                                },
+                            ) {
                                 Text(
                                     text = "Clear",
                                     color = TextSecondary,
@@ -145,7 +162,10 @@ fun UrlInputScreen(
                                 onClick = {
                                     val pasted = clipboardManager.getText()?.text.orEmpty()
                                     if (pasted.isNotEmpty()) {
+                                        clipboardNotice = null
                                         onUrlChanged(pasted)
+                                    } else {
+                                        clipboardNotice = "Clipboard is empty."
                                     }
                                 },
                             ) {
@@ -160,7 +180,10 @@ fun UrlInputScreen(
 
                     OutlinedTextField(
                         value = urlText,
-                        onValueChange = onUrlChanged,
+                        onValueChange = {
+                            clipboardNotice = null
+                            onUrlChanged(it)
+                        },
                         modifier = Modifier.fillMaxWidth(),
                         placeholder = {
                             Text(
@@ -186,24 +209,28 @@ fun UrlInputScreen(
                             keyboardType = KeyboardType.Uri,
                             imeAction = ImeAction.Done,
                         ),
-                        keyboardActions = KeyboardActions(
-                            onDone = { onAnalyzeClick() },
+                            keyboardActions = KeyboardActions(
+                            onDone = { submitUrl() },
                         ),
                     )
 
-                    if (errorMessage != null) {
+                    val visibleError = errorMessage ?: clipboardNotice
+                    if (visibleError != null) {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
-                            color = VerdictDangerousSurface,
-                            border = BorderStroke(1.dp, VerdictDangerousBorder),
+                            color = if (errorMessage != null) VerdictDangerousSurface else SoftSurface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (errorMessage != null) VerdictDangerousBorder else BorderSubtle,
+                            ),
                         ) {
                             Text(
-                                text = errorMessage,
+                                text = visibleError,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Medium,
-                                color = VerdictDangerousAccent,
+                                color = if (errorMessage != null) VerdictDangerousAccent else TextSecondary,
                             )
                         }
                     } else {
@@ -215,8 +242,8 @@ fun UrlInputScreen(
                     }
 
                     PrimaryCtaButton(
-                        text = "Analyze URL",
-                        onClick = onAnalyzeClick,
+                        text = "Scan URL",
+                        onClick = { submitUrl() },
                     )
                 }
             }

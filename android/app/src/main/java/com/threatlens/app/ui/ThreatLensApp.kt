@@ -43,11 +43,16 @@ fun ThreatLensApp() {
 
     DisposableEffect(Unit) {
         onDispose {
+            activeRequestId += 1
+            mainHandler.removeCallbacksAndMessages(null)
             executor.shutdownNow()
         }
     }
 
     fun startAnalysis(urlToCheck: String) {
+        // Prevent duplicate in-flight requests from repeated taps.
+        if (currentScreen is AppScreen.Loading) return
+
         val urlValidationError = UrlInputValidator.validateSubmittedUrl(urlToCheck)
         if (urlValidationError != null) {
             inputError = urlValidationError
@@ -62,6 +67,7 @@ fun ThreatLensApp() {
             return
         }
 
+        urlText = urlToCheck
         inputError = null
         val requestToken = activeRequestId + 1
         activeRequestId = requestToken

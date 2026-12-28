@@ -261,4 +261,149 @@ class AnalysisParserAndValidatorTest {
         assertNull(bad)
         assertNotNull(badErr)
     }
+
+    @Test
+    fun parseAllFourCurrentBackendReasonCodes() {
+        val json = """
+            {
+              "request_id": "req-reasons",
+              "verdict": "DANGEROUS",
+              "score": 0.91,
+              "model_version": "rf-2026-12-01",
+              "reasons": [
+                { "code": "IP_HOST", "label": "IP address used as hostname" },
+                { "code": "NO_HTTPS", "label": "Connection does not use HTTPS" },
+                { "code": "AT_SYMBOL", "label": "URL contains an @ symbol" },
+                { "code": "SUSPICIOUS_KEYWORDS", "label": "URL contains suspicious keywords" }
+              ]
+            }
+        """.trimIndent()
+
+        val outcome = ThreatLensApiClient.parseSuccessResponse(json) as AnalysisOutcome.Result
+        assertEquals(Verdict.DANGEROUS, outcome.response.verdict)
+        assertEquals(
+            listOf("IP_HOST", "NO_HTTPS", "AT_SYMBOL", "SUSPICIOUS_KEYWORDS"),
+            outcome.response.reasons.map { it.code },
+        )
+        assertEquals(
+            listOf(
+                "IP address used as hostname",
+                "Connection does not use HTTPS",
+                "URL contains an @ symbol",
+                "URL contains suspicious keywords",
+            ),
+            outcome.response.reasons.map { it.label },
+        )
+    }
+
+    @Test
+    fun readTimeoutReturnsUnknownNotSafe() {
+        val serverSocket = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        val serverThread = thread(start = true) {
+            try {
+                serverSocket.accept().use {
+                    Thread.sleep(1_200)
+                }
+            } catch (_: Exception) {
+                // Socket closed after client timeout.
+            }
+        }
+
+        try {
+            val port = serverSocket.localPort
+            val client = ThreatLensApiClient(
+                clientVersion = "0.1.0",
+                connectTimeoutMs = 1_000,
+                readTimeoutMs = 300,
+            )
+            val outcome = client.analyzeUrl(
+                "http://127.0.0.1:$port",
+                "https://example.com/login",
+            ) as AnalysisOutcome.Result
+
+            assertEquals(Verdict.UNKNOWN, outcome.response.verdict)
+            assertNull(outcome.response.score)
+            assertTrue(outcome.response.statusNote?.contains("timed out") == true)
+        } finally {
+            serverSocket.close()
+            serverThread.join(2_000)
+        }
+    }
+
+    @Test
+    fun retryRepeatsRequestWithOriginalUrl() {
+        val receivedUrls = mutableListOf<String>()
+        val targetUrl = "https://example.com/verify"
+        val serverSocket = ServerSocket(0, 2, InetAddress.getByName("127.0.0.1"))
+
+        val serverThread = thread(start = true) {
+            serverSocket.use { listener ->
+                repeat(2) { attempt ->
+                    listener.accept().use { socket ->
+                        val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+                        reader.readLine() // request line
+                        var contentLength = 0
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                            if (line.lowercase().startsWith("content-length:")) {
+                                contentLength = line.substringAfter(":").trim().toInt()
+                            }
+                        }
+                        val buf = CharArray(contentLength)
+                        var read = 0
+                        while (read < contentLength) {
+                            val n = reader.read(buf, read, contentLength - read)
+                            if (n <= 0) break
+                            read += n
+                        }
+                        receivedUrls += JSONObject(String(buf, 0, read)).getString("url")
+
+                        val status = if (attempt == 0) "503 Service Unavailable" else "200 OK"
+                        val body = if (attempt == 0) {
+                            """{"detail":"temporary outage"}"""
+                        } else {
+                            """
+                                {
+                                  "request_id": "retry-ok",
+                                  "verdict": "NO_THREAT_DETECTED",
+                                  "score": 0.05,
+                                  "model_version": "rf-test",
+                                  "reasons": []
+                                }
+                            """.trimIndent()
+                        }.toByteArray(Charsets.UTF_8)
+
+                        val headers = (
+                            "HTTP/1.1 $status\r\n" +
+                                "Content-Type: application/json\r\n" +
+                                "Content-Length: ${body.size}\r\n" +
+                                "Connection: close\r\n\r\n"
+                            ).toByteArray(Charsets.UTF_8)
+                        socket.getOutputStream().apply {
+                            write(headers)
+                            write(body)
+                            flush()
+                        }
+                    }
+                }
+            }
+        }
+
+        try {
+            val port = serverSocket.localPort
+            val client = ThreatLensApiClient(clientVersion = "0.1.0")
+            val first = client.analyzeUrl("http://127.0.0.1:$port", targetUrl) as AnalysisOutcome.Result
+            assertEquals(Verdict.UNKNOWN, first.response.verdict)
+
+            val second = client.analyzeUrl("http://127.0.0.1:$port", targetUrl) as AnalysisOutcome.Result
+            serverThread.join(3_000)
+
+            assertEquals(Verdict.NO_THREAT_DETECTED, second.response.verdict)
+            assertEquals("retry-ok", second.response.requestId)
+            assertEquals(listOf(targetUrl, targetUrl), receivedUrls)
+        } finally {
+            serverSocket.close()
+        }
+    }
 }

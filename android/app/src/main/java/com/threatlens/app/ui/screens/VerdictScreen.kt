@@ -410,7 +410,7 @@ private fun SuspiciousVerdictPreview() {
                 score = 0.62,
                 modelVersion = "rf-2026-12-01",
                 reasons = listOf(
-                    Reason("IP_HOST", "The link uses a raw IP address instead of a domain name."),
+                    Reason("IP_HOST", "IP address used as hostname"),
                 ),
             ),
             onCheckAnother = {},
@@ -431,7 +431,7 @@ private fun DangerousVerdictPreview() {
                 score = 0.94,
                 modelVersion = "rf-2026-12-01",
                 reasons = listOf(
-                    Reason("IP_HOST", "The link uses a raw IP address instead of a domain name."),
+                    Reason("IP_HOST", "IP address used as hostname"),
                 ),
             ),
             onCheckAnother = {},
