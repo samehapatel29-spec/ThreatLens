@@ -1,4 +1,3 @@
-
 package com.threatlens.app
 
 import android.graphics.Color
@@ -13,10 +12,7 @@ import com.threatlens.app.ui.theme.ThreatLensTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val incomingUrl = intent?.data?.toString()
-        if (incomingUrl != null) {
-            android.util.Log.d("ThreatLens", "Received URL: $incomingUrl")
-        }
+        handleIncomingIntent(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(
                 Color.TRANSPARENT,
@@ -31,6 +27,52 @@ class MainActivity : ComponentActivity() {
             ThreatLensTheme {
                 ThreatLensApp()
             }
+        }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: android.content.Intent?) {
+        val rawUrl = when (intent?.action) {
+            android.content.Intent.ACTION_VIEW -> intent.data?.toString()
+            android.content.Intent.ACTION_SEND -> {
+                if (intent.type == "text/plain") {
+                    intent.getStringExtra(android.content.Intent.EXTRA_TEXT)
+                } else null
+            }
+            else -> null
+        }
+
+        if (rawUrl != null) {
+            val cleanUrl = removeTrackingParams(rawUrl.trim())
+            android.util.Log.d("ThreatLens", "Clean URL: $cleanUrl")
+        }
+    }
+
+    private fun removeTrackingParams(url: String): String {
+        return try {
+            val uri = android.net.Uri.parse(url)
+            if (uri.queryParameterNames.isEmpty()) return url
+
+            val blockedParams = setOf(
+                "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
+                "fbclid", "gclid", "igshid", "si", "ref"
+            )
+            val builder = uri.buildUpon().clearQuery()
+            for (name in uri.queryParameterNames) {
+                if (name.lowercase() !in blockedParams) {
+                    uri.getQueryParameters(name).forEach { value ->
+                        builder.appendQueryParameter(name, value)
+                    }
+                }
+            }
+            builder.build().toString()
+        } catch (e: Exception) {
+            url
         }
     }
 }
