@@ -34,6 +34,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -206,11 +208,17 @@ fun ThreatLensShieldBadge(
     symbolColor: Color,
     size: Dp = 84.dp,
     haloColor: Color? = null,
+    contentDescriptionText: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val outerSize = if (haloColor != null) size + 16.dp else size
+    val semanticsModifier = if (contentDescriptionText != null) {
+        modifier.semantics { contentDescription = contentDescriptionText }
+    } else {
+        modifier
+    }
     Box(
-        modifier = modifier.size(outerSize),
+        modifier = semanticsModifier.size(outerSize),
         contentAlignment = Alignment.Center,
     ) {
         if (haloColor != null) {

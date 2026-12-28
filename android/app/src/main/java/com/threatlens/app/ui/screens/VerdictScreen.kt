@@ -202,6 +202,7 @@ fun VerdictScreen(
                         backgroundColor = presentation.iconColor,
                         symbolColor = Color.White,
                         haloColor = presentation.surfaceColor,
+                        contentDescriptionText = "${presentation.title} shield icon",
                         size = 76.dp,
                     )
 

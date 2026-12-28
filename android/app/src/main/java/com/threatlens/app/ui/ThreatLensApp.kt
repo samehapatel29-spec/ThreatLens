@@ -2,23 +2,23 @@ package com.threatlens.app.ui
 
 import android.os.Handler
 import android.os.Looper
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.threatlens.app.BuildConfig
 import com.threatlens.app.model.AnalysisOutcome
 import com.threatlens.app.model.AnalysisResponse
+import com.threatlens.app.network.AnalysisRequestCoordinator
 import com.threatlens.app.network.ThreatLensApiClient
 import com.threatlens.app.network.UrlInputValidator
 import com.threatlens.app.ui.screens.LoadingScreen
 import com.threatlens.app.ui.screens.OnboardingScreen
 import com.threatlens.app.ui.screens.UrlInputScreen
 import com.threatlens.app.ui.screens.VerdictScreen
-import java.util.concurrent.Executors
 
 private sealed interface AppScreen {
     data object Onboarding : AppScreen
@@ -33,19 +33,17 @@ fun ThreatLensApp() {
     var urlText by remember { mutableStateOf("") }
     var baseUrlText by remember { mutableStateOf(BuildConfig.THREATLENS_API_BASE_URL) }
     var inputError by remember { mutableStateOf<String?>(null) }
-    var activeRequestId by remember { mutableIntStateOf(0) }
 
     val apiClient = remember {
         ThreatLensApiClient(clientVersion = BuildConfig.VERSION_NAME)
     }
-    val executor = remember { Executors.newSingleThreadExecutor() }
+    val coordinator = remember { AnalysisRequestCoordinator() }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
     DisposableEffect(Unit) {
         onDispose {
-            activeRequestId += 1
             mainHandler.removeCallbacksAndMessages(null)
-            executor.shutdownNow()
+            coordinator.dispose()
         }
     }
 
@@ -69,32 +67,43 @@ fun ThreatLensApp() {
 
         urlText = urlToCheck
         inputError = null
-        val requestToken = activeRequestId + 1
-        activeRequestId = requestToken
         currentScreen = AppScreen.Loading(submittedUrl = urlToCheck)
 
         val configuredBase = baseUrlText
-        executor.execute {
-            val outcome = apiClient.analyzeUrl(
-                baseUrl = configuredBase,
-                submittedUrl = urlToCheck,
-            )
-            mainHandler.post {
-                if (activeRequestId != requestToken) return@post
-                when (outcome) {
-                    is AnalysisOutcome.Result -> {
-                        currentScreen = AppScreen.Result(
-                            submittedUrl = urlToCheck,
-                            response = outcome.response,
-                        )
-                    }
+        val submitted = coordinator.submit(
+            execute = { callHandle ->
+                apiClient.analyzeUrl(
+                    baseUrl = configuredBase,
+                    submittedUrl = urlToCheck,
+                    callHandle = callHandle,
+                )
+            },
+            deliver = { requestToken, outcome ->
+                mainHandler.post {
+                    // Re-check token on main thread to eliminate post-to-run races.
+                    if (!coordinator.isCurrent(requestToken)) return@post
+                    when (outcome) {
+                        AnalysisOutcome.Cancelled -> Unit
 
-                    is AnalysisOutcome.InputError -> {
-                        inputError = outcome.message
-                        currentScreen = AppScreen.UrlInput
+                        is AnalysisOutcome.Result -> {
+                            currentScreen = AppScreen.Result(
+                                submittedUrl = urlToCheck,
+                                response = outcome.response,
+                            )
+                        }
+
+                        is AnalysisOutcome.InputError -> {
+                            inputError = outcome.message
+                            currentScreen = AppScreen.UrlInput
+                        }
                     }
                 }
-            }
+            },
+        )
+
+        if (!submitted) {
+            inputError = "Scanner is busy cancelling a previous request. Please try again."
+            currentScreen = AppScreen.UrlInput
         }
     }
 
@@ -127,16 +136,24 @@ fun ThreatLensApp() {
         }
 
         is AppScreen.Loading -> {
+            BackHandler {
+                coordinator.cancelActive()
+                currentScreen = AppScreen.UrlInput
+            }
             LoadingScreen(
                 submittedUrl = screen.submittedUrl,
                 onCancel = {
-                    activeRequestId += 1
+                    coordinator.cancelActive()
                     currentScreen = AppScreen.UrlInput
                 },
             )
         }
 
         is AppScreen.Result -> {
+            BackHandler {
+                inputError = null
+                currentScreen = AppScreen.UrlInput
+            }
             VerdictScreen(
                 submittedUrl = screen.submittedUrl,
                 response = screen.response,

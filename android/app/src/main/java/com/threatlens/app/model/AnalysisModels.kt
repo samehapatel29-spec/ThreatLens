@@ -32,4 +32,5 @@ data class AnalysisResponse(
 sealed interface AnalysisOutcome {
     data class Result(val response: AnalysisResponse) : AnalysisOutcome
     data class InputError(val message: String) : AnalysisOutcome
+    data object Cancelled : AnalysisOutcome
 }

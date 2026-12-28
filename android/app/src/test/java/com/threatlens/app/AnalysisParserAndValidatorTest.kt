@@ -2,10 +2,13 @@ package com.threatlens.app
 
 import com.threatlens.app.model.AnalysisOutcome
 import com.threatlens.app.model.Verdict
+import com.threatlens.app.network.AnalysisCallHandle
+import com.threatlens.app.network.AnalysisRequestCoordinator
 import com.threatlens.app.network.ThreatLensApiClient
 import com.threatlens.app.network.UrlInputValidator
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -404,6 +407,630 @@ class AnalysisParserAndValidatorTest {
             assertEquals(listOf(targetUrl, targetUrl), receivedUrls)
         } finally {
             serverSocket.close()
+        }
+    }
+
+    @Test
+    fun preCancelledCallReturnsCancelledWithoutConnecting() {
+        val handle = AnalysisCallHandle()
+        handle.cancel()
+
+        val client = ThreatLensApiClient(clientVersion = "0.1.0")
+        val outcome = client.analyzeUrl("http://127.0.0.1:1", "https://example.com", handle)
+        assertEquals(AnalysisOutcome.Cancelled, outcome)
+    }
+
+    @Test
+    fun midFlightCancelReturnsCancelledAndNextRequestSucceeds() {
+        val serverSocket = ServerSocket(0, 2, InetAddress.getByName("127.0.0.1"))
+        val firstAccepted = java.util.concurrent.CountDownLatch(1)
+
+        val serverThread = thread(start = true) {
+            serverSocket.use { listener ->
+                // First request: hold open until cancelled.
+                try {
+                    listener.accept().use {
+                        firstAccepted.countDown()
+                        Thread.sleep(3_000)
+                    }
+                } catch (_: Exception) {
+                    // Expected on disconnect.
+                }
+                // Second request: respond promptly.
+                listener.accept().use { socket ->
+                    val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+                    reader.readLine()
+                    var contentLength = 0
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                        if (line.lowercase().startsWith("content-length:")) {
+                            contentLength = line.substringAfter(":").trim().toInt()
+                        }
+                    }
+                    val buf = CharArray(contentLength)
+                    var read = 0
+                    while (read < contentLength) {
+                        val n = reader.read(buf, read, contentLength - read)
+                        if (n <= 0) break
+                        read += n
+                    }
+                    val body = """
+                        {
+                          "request_id": "after-cancel",
+                          "verdict": "NO_THREAT_DETECTED",
+                          "score": 0.04,
+                          "model_version": "rf-test",
+                          "reasons": []
+                        }
+                    """.trimIndent().toByteArray(Charsets.UTF_8)
+                    val headers = (
+                        "HTTP/1.1 200 OK\r\n" +
+                            "Content-Type: application/json\r\n" +
+                            "Content-Length: ${body.size}\r\n" +
+                            "Connection: close\r\n\r\n"
+                        ).toByteArray(Charsets.UTF_8)
+                    socket.getOutputStream().apply {
+                        write(headers)
+                        write(body)
+                        flush()
+                    }
+                }
+            }
+        }
+
+        try {
+            val port = serverSocket.localPort
+            val client = ThreatLensApiClient(
+                clientVersion = "0.1.0",
+                connectTimeoutMs = 2_000,
+                readTimeoutMs = 5_000,
+            )
+            val handle = AnalysisCallHandle()
+            var firstOutcome: AnalysisOutcome? = null
+
+            val requestThread = thread(start = true) {
+                firstOutcome = client.analyzeUrl("http://127.0.0.1:$port", "https://example.com", handle)
+            }
+
+            assertTrue(firstAccepted.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            handle.cancel()
+            requestThread.join(2_000)
+            assertEquals(AnalysisOutcome.Cancelled, firstOutcome)
+
+            // Subsequent request starts and succeeds cleanly.
+            val secondOutcome = client.analyzeUrl("http://127.0.0.1:$port", "https://example.com")
+            val result = secondOutcome as AnalysisOutcome.Result
+            assertEquals("after-cancel", result.response.requestId)
+            assertEquals(Verdict.NO_THREAT_DETECTED, result.response.verdict)
+            serverThread.join(2_000)
+        } finally {
+            serverSocket.close()
+        }
+    }
+
+    @Test
+    fun urlInputValidatorMatchesBackendEdgeCases() {
+        // Legitimate URLs must remain accepted.
+        val validUrls = listOf(
+            "https://example.com",
+            "http://example.com:8080/path:with:colon?ref=a@b",
+            "http://192.168.1.1:8080/login",
+            "https://[2001:db8::1]:8443/check",
+            "https://sub.domain.co.uk/login",
+        )
+        validUrls.forEach { url ->
+            assertNull("Expected valid URL: $url", UrlInputValidator.validateSubmittedUrl(url))
+        }
+
+        // Invalid edge cases matching backend/main.py must be rejected.
+        val invalidUrls = listOf(
+            "https://example.com:/login",
+            "https://[::1]:/login",
+            "https://example.com:0/login",
+            "https://example.com:65536/login",
+            "https://example.com:abc/login",
+            "https://example.com:80:90/login",
+            "https://@example.com/login",
+            "https://:@example.com/login",
+            "https://example.com\\@evil.com",
+            "https://example..com/login",
+            "https://.example.com/login",
+            "https://-example.com/login",
+            "https://[invalid-ipv6/login",
+            "https://999.999.999.999/login",
+            "https://example.com/\tlogin",
+        )
+        invalidUrls.forEach { url ->
+            assertNotNull("Expected invalid URL: $url", UrlInputValidator.validateSubmittedUrl(url))
+        }
+    }
+
+    // --------------------------------------------------
+    // Concurrency, Cancellation & Executor Shutdown Tests
+    // --------------------------------------------------
+
+    private fun awaitCondition(timeoutMs: Long = 2_000, predicate: () -> Boolean): Boolean {
+        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+        while (System.nanoTime() < deadline) {
+            if (predicate()) return true
+            Thread.sleep(5)
+        }
+        return predicate()
+    }
+
+    @Test
+    fun cancellationRacingWithShutdownDoesNotCrash() {
+        val preShutdownCancelExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        preShutdownCancelExecutor.shutdownNow()
+
+        val coordinator = AnalysisRequestCoordinator(
+            cancelExecutor = preShutdownCancelExecutor,
+        )
+        val started = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        var capturedHandle: AnalysisCallHandle? = null
+
+        val accepted = coordinator.submit(
+            execute = { handle ->
+                capturedHandle = handle
+                started.countDown()
+                try {
+                    release.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                } catch (_: InterruptedException) {
+                    // Expected on dispose().
+                }
+                AnalysisOutcome.Cancelled
+            },
+            deliver = { _, _ -> },
+        )
+
+        assertTrue(accepted)
+        assertTrue(started.await(2, java.util.concurrent.TimeUnit.SECONDS))
+
+        // Must not throw RejectedExecutionException AND must still cancel the handle via fallback.
+        coordinator.cancelActive()
+        coordinator.dispose()
+        coordinator.cancelActive()
+        release.countDown()
+
+        assertTrue(awaitCondition { capturedHandle?.isCancelled() == true })
+        assertFalse(coordinator.hasActiveHandle())
+    }
+
+    @Test
+    fun cancelActiveRacingWithDisposeAlwaysCancelsCapturedHandle() {
+        repeat(25) {
+            val coordinator = AnalysisRequestCoordinator()
+            val started = java.util.concurrent.CountDownLatch(1)
+            val barrier = java.util.concurrent.CountDownLatch(1)
+            val release = java.util.concurrent.CountDownLatch(1)
+            val handleRef = java.util.concurrent.atomic.AtomicReference<AnalysisCallHandle?>()
+
+            assertTrue(
+                coordinator.submit(
+                    execute = { handle ->
+                        handleRef.set(handle)
+                        started.countDown()
+                        try {
+                            release.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                        } catch (_: InterruptedException) {
+                            // Expected on dispose().
+                        }
+                        AnalysisOutcome.Cancelled
+                    },
+                    deliver = { _, _ -> },
+                ),
+            )
+            assertTrue(started.await(2, java.util.concurrent.TimeUnit.SECONDS))
+
+            val tCancel = thread(start = true) {
+                barrier.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                coordinator.cancelActive()
+            }
+            val tDispose = thread(start = true) {
+                barrier.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                coordinator.dispose()
+            }
+            barrier.countDown()
+            tCancel.join(2_000)
+            tDispose.join(2_000)
+            release.countDown()
+
+            val handle = handleRef.get()
+            assertNotNull(handle)
+            assertTrue(
+                "Captured handle must actually be cancelled during cancelActive/dispose race",
+                awaitCondition { handle?.isCancelled() == true },
+            )
+            assertFalse(coordinator.hasActiveHandle())
+        }
+    }
+
+    @Test
+    fun submitRacingWithDisposeAlwaysCancelsBothHandles() {
+        repeat(25) {
+            val coordinator = AnalysisRequestCoordinator()
+            val firstStarted = java.util.concurrent.CountDownLatch(1)
+            val releaseAll = java.util.concurrent.CountDownLatch(1)
+            val barrier = java.util.concurrent.CountDownLatch(1)
+            val firstHandle = java.util.concurrent.atomic.AtomicReference<AnalysisCallHandle?>()
+            val secondHandle = java.util.concurrent.atomic.AtomicReference<AnalysisCallHandle?>()
+            val secondAccepted = java.util.concurrent.atomic.AtomicBoolean(false)
+
+            assertTrue(
+                coordinator.submit(
+                    execute = { handle ->
+                        firstHandle.set(handle)
+                        firstStarted.countDown()
+                        try {
+                            releaseAll.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                        } catch (_: InterruptedException) {
+                            // Expected on dispose().
+                        }
+                        AnalysisOutcome.Cancelled
+                    },
+                    deliver = { _, _ -> },
+                ),
+            )
+            assertTrue(firstStarted.await(2, java.util.concurrent.TimeUnit.SECONDS))
+
+            val tSubmit = thread(start = true) {
+                barrier.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                val accepted = coordinator.submit(
+                    execute = { handle ->
+                        secondHandle.set(handle)
+                        try {
+                            releaseAll.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                        } catch (_: InterruptedException) {
+                            // Expected on dispose().
+                        }
+                        AnalysisOutcome.Cancelled
+                    },
+                    deliver = { _, _ -> },
+                )
+                secondAccepted.set(accepted)
+            }
+            val tDispose = thread(start = true) {
+                barrier.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                coordinator.dispose()
+            }
+
+            barrier.countDown()
+            tSubmit.join(2_000)
+            tDispose.join(2_000)
+            releaseAll.countDown()
+
+            assertTrue(
+                "First handle must always be cancelled during submit/dispose race",
+                awaitCondition { firstHandle.get()?.isCancelled() == true },
+            )
+            if (secondAccepted.get()) {
+                assertTrue(
+                    "Accepted second request must capture its handle",
+                    awaitCondition { secondHandle.get() != null },
+                )
+                assertNotNull(secondHandle.get())
+                assertTrue(
+                    "Accepted second handle must also be cancelled after dispose",
+                    awaitCondition { secondHandle.get()?.isCancelled() == true },
+                )
+            }
+            assertFalse(coordinator.hasActiveHandle())
+        }
+    }
+
+    @Test
+    fun handleCapturedImmediatelyBeforeRejectingShutdownStillCancelsOffMainThread() {
+        val delegate = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val rejectCalls = java.util.concurrent.atomic.AtomicBoolean(false)
+        val rejectingCancelExecutor = object : java.util.concurrent.AbstractExecutorService() {
+            override fun execute(command: Runnable) {
+                if (rejectCalls.get()) {
+                    throw java.util.concurrent.RejectedExecutionException("simulated shutdown race")
+                }
+                delegate.execute(command)
+            }
+            override fun shutdown() {
+                rejectCalls.set(true)
+                delegate.shutdown()
+            }
+            override fun shutdownNow(): MutableList<Runnable> {
+                rejectCalls.set(true)
+                return delegate.shutdownNow()
+            }
+            override fun isShutdown(): Boolean = rejectCalls.get() || delegate.isShutdown
+            override fun isTerminated(): Boolean = delegate.isTerminated
+            override fun awaitTermination(timeout: Long, unit: java.util.concurrent.TimeUnit): Boolean =
+                delegate.awaitTermination(timeout, unit)
+        }
+
+        val disconnectThreadName = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val disconnected = java.util.concurrent.CountDownLatch(1)
+        val callerThreadName = Thread.currentThread().name
+
+        val fakeConnection = object : java.net.HttpURLConnection(java.net.URL("http://127.0.0.1")) {
+            override fun disconnect() {
+                disconnectThreadName.set(Thread.currentThread().name)
+                disconnected.countDown()
+            }
+            override fun usingProxy(): Boolean = false
+            override fun connect() = Unit
+        }
+
+        val coordinator = AnalysisRequestCoordinator(cancelExecutor = rejectingCancelExecutor)
+        val started = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val handleRef = java.util.concurrent.atomic.AtomicReference<AnalysisCallHandle?>()
+
+        assertTrue(
+            coordinator.submit(
+                execute = { handle ->
+                    handle.attach(fakeConnection)
+                    handleRef.set(handle)
+                    started.countDown()
+                    try {
+                        release.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                    } catch (_: InterruptedException) {
+                        // Expected on dispose().
+                    }
+                    AnalysisOutcome.Cancelled
+                },
+                deliver = { _, _ -> },
+            ),
+        )
+        assertTrue(started.await(2, java.util.concurrent.TimeUnit.SECONDS))
+
+        // Flip executor to rejecting state right before cancelActive() runs.
+        rejectCalls.set(true)
+        coordinator.cancelActive()
+        coordinator.dispose()
+        release.countDown()
+
+        assertTrue(
+            "HttpURLConnection.disconnect() must actually run even when cancelExecutor rejects",
+            disconnected.await(2, java.util.concurrent.TimeUnit.SECONDS),
+        )
+        assertTrue(handleRef.get()?.isCancelled() == true)
+        assertTrue(
+            "disconnect() must NOT run on the calling/main thread",
+            disconnectThreadName.get() != null && disconnectThreadName.get() != callerThreadName,
+        )
+        delegate.shutdownNow()
+    }
+
+    @Test
+    fun repeatedCancellationIsIdempotentAndSafe() {
+        val coordinator = AnalysisRequestCoordinator()
+        try {
+            val started = java.util.concurrent.CountDownLatch(1)
+            val finish = java.util.concurrent.CountDownLatch(1)
+            val delivered = java.util.concurrent.CopyOnWriteArrayList<AnalysisOutcome>()
+            var capturedHandle: AnalysisCallHandle? = null
+
+            val accepted = coordinator.submit(
+                execute = { handle ->
+                    capturedHandle = handle
+                    started.countDown()
+                    try {
+                        finish.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                    } catch (_: InterruptedException) {
+                        // Expected on dispose().
+                    }
+                    if (handle.isCancelled()) AnalysisOutcome.Cancelled
+                    else AnalysisOutcome.InputError("should-not-deliver")
+                },
+                deliver = { _, outcome -> delivered += outcome },
+            )
+
+            assertTrue(accepted)
+            assertTrue(started.await(2, java.util.concurrent.TimeUnit.SECONDS))
+
+            repeat(10) {
+                coordinator.cancelActive()
+                capturedHandle?.cancel()
+            }
+
+            finish.countDown()
+            assertTrue(awaitCondition { capturedHandle?.isCancelled() == true })
+            assertFalse(coordinator.hasActiveHandle())
+            assertTrue(delivered.isEmpty())
+        } finally {
+            coordinator.dispose()
+        }
+    }
+
+    @Test
+    fun rapidCancelFollowedByNewScanSucceedsImmediately() {
+        val coordinator = AnalysisRequestCoordinator()
+        try {
+            val firstStarted = java.util.concurrent.CountDownLatch(1)
+            val firstCanExit = java.util.concurrent.CountDownLatch(1)
+            val firstExited = java.util.concurrent.CountDownLatch(1)
+            val secondDelivered = java.util.concurrent.CountDownLatch(1)
+            val handles = java.util.concurrent.CopyOnWriteArrayList<AnalysisCallHandle>()
+            val deliveredIds = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+            assertTrue(
+                coordinator.submit(
+                    execute = { handle ->
+                        handles += handle
+                        firstStarted.countDown()
+                        firstCanExit.await(3, java.util.concurrent.TimeUnit.SECONDS)
+                        firstExited.countDown()
+                        AnalysisOutcome.Result(
+                            com.threatlens.app.model.AnalysisResponse(
+                                requestId = "stale-first",
+                                verdict = Verdict.UNKNOWN,
+                                score = null,
+                                modelVersion = "unavailable",
+                                reasons = emptyList(),
+                            ),
+                        )
+                    },
+                    deliver = { _, outcome ->
+                        if (outcome is AnalysisOutcome.Result) {
+                            deliveredIds += outcome.response.requestId
+                        }
+                    },
+                ),
+            )
+            assertTrue(firstStarted.await(2, java.util.concurrent.TimeUnit.SECONDS))
+
+            // Cancel first request and immediately start a second request before first exits.
+            coordinator.cancelActive()
+
+            assertTrue(
+                coordinator.submit(
+                    execute = { handle ->
+                        handles += handle
+                        AnalysisOutcome.Result(
+                            com.threatlens.app.model.AnalysisResponse(
+                                requestId = "fresh-second",
+                                verdict = Verdict.NO_THREAT_DETECTED,
+                                score = 0.05,
+                                modelVersion = "rf-test",
+                                reasons = emptyList(),
+                            ),
+                        )
+                    },
+                    deliver = { _, outcome ->
+                        if (outcome is AnalysisOutcome.Result) {
+                            deliveredIds += outcome.response.requestId
+                            secondDelivered.countDown()
+                        }
+                    },
+                ),
+            )
+
+            // Second scan must finish WITHOUT waiting for firstCanExit.
+            assertTrue(secondDelivered.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            firstCanExit.countDown()
+            assertTrue(firstExited.await(2, java.util.concurrent.TimeUnit.SECONDS))
+
+            assertEquals(2, handles.size)
+            assertTrue(handles[0] !== handles[1])
+            assertTrue(awaitCondition { handles[0].isCancelled() })
+            assertFalse(coordinator.hasActiveHandle())
+            assertEquals(listOf("fresh-second"), deliveredIds)
+        } finally {
+            coordinator.dispose()
+        }
+    }
+
+    @Test
+    fun oldRequestCompletingAfterNewRequestCannotOverwriteState() {
+        val coordinator = AnalysisRequestCoordinator()
+        try {
+            val firstStarted = java.util.concurrent.CountDownLatch(1)
+            val firstExited = java.util.concurrent.CountDownLatch(1)
+            val secondFinished = java.util.concurrent.CountDownLatch(1)
+            val releaseFirst = java.util.concurrent.CountDownLatch(1)
+            val delivered = java.util.concurrent.CopyOnWriteArrayList<String>()
+            var firstToken = -1
+            var secondToken = -1
+
+            assertTrue(
+                coordinator.submit(
+                    execute = {
+                        firstToken = coordinator.activeToken()
+                        firstStarted.countDown()
+                        releaseFirst.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                        firstExited.countDown()
+                        // Simulate a slow old request still returning a result.
+                        AnalysisOutcome.Result(
+                            com.threatlens.app.model.AnalysisResponse(
+                                requestId = "old-request",
+                                verdict = Verdict.DANGEROUS,
+                                score = 0.99,
+                                modelVersion = "rf-old",
+                                reasons = emptyList(),
+                            ),
+                        )
+                    },
+                    deliver = { _, outcome ->
+                        if (outcome is AnalysisOutcome.Result) {
+                            delivered += outcome.response.requestId
+                        }
+                    },
+                ),
+            )
+            assertTrue(firstStarted.await(2, java.util.concurrent.TimeUnit.SECONDS))
+
+            // Start new request (invalidates first request's token).
+            assertTrue(
+                coordinator.submit(
+                    execute = {
+                        secondToken = coordinator.activeToken()
+                        AnalysisOutcome.Result(
+                            com.threatlens.app.model.AnalysisResponse(
+                                requestId = "new-request",
+                                verdict = Verdict.NO_THREAT_DETECTED,
+                                score = 0.02,
+                                modelVersion = "rf-new",
+                                reasons = emptyList(),
+                            ),
+                        )
+                    },
+                    deliver = { token, outcome ->
+                        if (coordinator.isCurrent(token) && outcome is AnalysisOutcome.Result) {
+                            delivered += outcome.response.requestId
+                            secondFinished.countDown()
+                        }
+                    },
+                ),
+            )
+
+            assertTrue(secondFinished.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            // Now let old request finish after new request already completed.
+            releaseFirst.countDown()
+            assertTrue(firstExited.await(2, java.util.concurrent.TimeUnit.SECONDS))
+
+            assertFalse(coordinator.isCurrent(firstToken))
+            assertTrue(coordinator.isCurrent(secondToken))
+            assertFalse(coordinator.hasActiveHandle())
+            assertEquals(listOf("new-request"), delivered)
+        } finally {
+            coordinator.dispose()
+        }
+    }
+
+    @Test
+    fun boundedExecutorRejectsSafelyWhenSaturated() {
+        val singleThreadPool = java.util.concurrent.ThreadPoolExecutor(
+            1,
+            1,
+            10L,
+            java.util.concurrent.TimeUnit.SECONDS,
+            java.util.concurrent.SynchronousQueue(),
+        )
+        val coordinator = AnalysisRequestCoordinator(requestExecutor = singleThreadPool)
+        val firstStarted = java.util.concurrent.CountDownLatch(1)
+        val releaseFirst = java.util.concurrent.CountDownLatch(1)
+
+        try {
+            assertTrue(
+                coordinator.submit(
+                    execute = {
+                        firstStarted.countDown()
+                        releaseFirst.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                        AnalysisOutcome.Cancelled
+                    },
+                    deliver = { _, _ -> },
+                ),
+            )
+            assertTrue(firstStarted.await(2, java.util.concurrent.TimeUnit.SECONDS))
+
+            // Second submit must return false safely instead of crashing or spawning unbounded threads.
+            val accepted = coordinator.submit(
+                execute = { AnalysisOutcome.Cancelled },
+                deliver = { _, _ -> },
+            )
+            assertFalse(accepted)
+            assertFalse(coordinator.hasActiveHandle())
+        } finally {
+            releaseFirst.countDown()
+            coordinator.dispose()
         }
     }
 }
