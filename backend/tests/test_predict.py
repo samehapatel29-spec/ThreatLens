@@ -316,6 +316,27 @@ def test_invalid_artifact_model_version_falls_back_to_unverified(
     assert response.json()["model_version"] == "unverified"
 
 
+def test_legacy_artifact_without_model_version_returns_unverified_via_api(tmp_path, monkeypatch):
+    fake_path = _fake_model_path(tmp_path)
+    monkeypatch.setattr(predict, "MODEL_PATH", fake_path)
+
+    artifact = _valid_artifact(prediction=0, probs=(0.9, 0.1), classes=(0, 1))
+    assert "model_version" not in artifact
+
+    with patch("backend.predict.joblib.load", return_value=artifact):
+        result = predict.predict_url("https://example.com")
+        response = client.post(
+            "/api/v1/analyze",
+            json={"url": "https://example.com", "client_version": "0.1.0"},
+        )
+
+    assert "model_version" not in result
+    assert response.status_code == 200
+    body = response.json()
+    assert body["model_version"] == "unverified"
+    assert body["verdict"] == "UNKNOWN"
+
+
 def test_train_model_saves_configured_model_version_end_to_end(tmp_path, monkeypatch):
     dataset_file = tmp_path / "urls.csv"
     dataset_file.write_text(

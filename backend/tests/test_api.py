@@ -163,6 +163,26 @@ def test_verdict_mapping_with_configured_thresholds(monkeypatch):
     assert main._map_verdict(1, 0.1) == "SUSPICIOUS"
 
 
+def test_verdict_mapping_boundary_and_invalid_thresholds(monkeypatch):
+    monkeypatch.setattr(main, "VERIFIED_LOW_RISK_THRESHOLD", 0.3)
+    monkeypatch.setattr(main, "VERIFIED_HIGH_RISK_THRESHOLD", 0.8)
+
+    # Exact boundaries
+    assert main._map_verdict(0, 0.3) == "NO_THREAT_DETECTED"
+    assert main._map_verdict(0, 0.3001) == "SUSPICIOUS"
+    assert main._map_verdict(1, 0.8) == "DANGEROUS"
+    assert main._map_verdict(1, 0.7999) == "SUSPICIOUS"
+    assert main._map_verdict(0, 0.8) == "SUSPICIOUS"
+    assert main._map_verdict(1, 0.3) == "SUSPICIOUS"
+
+    # Unset or invalid threshold pairs must fail safe to UNKNOWN
+    for low, high in [(None, 0.8), (0.3, None), (0.8, 0.3), (0.5, 0.5), (-0.1, 0.8), (0.3, 1.1)]:
+        monkeypatch.setattr(main, "VERIFIED_LOW_RISK_THRESHOLD", low)
+        monkeypatch.setattr(main, "VERIFIED_HIGH_RISK_THRESHOLD", high)
+        assert main._map_verdict(0, 0.1) == "UNKNOWN"
+        assert main._map_verdict(1, 0.9) == "UNKNOWN"
+
+
 def test_max_length_url_allowed():
     base = "https://example.com/"
     exact_2048 = base + "a" * (2048 - len(base))
