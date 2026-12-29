@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from backend import main
 from backend.feature_extraction import extract_features
+from backend.reason_mapping import generate_reasons
 
 
 client = TestClient(main.app)
@@ -188,6 +189,67 @@ def test_reasons_are_deduplicated_and_unsupported_codes_dropped():
             "code": "NO_HTTPS",
             "label": "Connection does not use HTTPS",
         },
+    ]
+
+
+def test_reason_mapping_at_symbol_feature():
+    triggered = generate_reasons({"at_symbol": 1})
+    assert triggered == [
+        {"code": "AT_SYMBOL", "label": main.REASON_LABELS["AT_SYMBOL"]}
+    ]
+
+    assert generate_reasons({"at_symbol": 0}) == []
+    assert generate_reasons({"at_symbol": True}) == []
+
+
+def test_api_at_symbol_in_query_emits_supported_reason():
+    mock_result = {"prediction": 0, "phishing_probability": 0.2}
+    with patch("backend.main.predict_url", return_value=mock_result):
+        response = client.post(
+            "/api/v1/analyze",
+            json=_payload("https://example.com/profile?email=user@example.com"),
+        )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["verdict"] == "UNKNOWN"
+    assert body["reasons"] == [
+        {
+            "code": "AT_SYMBOL",
+            "label": "URL contains an @ symbol",
+        }
+    ]
+
+
+@pytest.mark.parametrize("count", [2, 3, 5])
+def test_reason_mapping_suspicious_keywords_triggered(count):
+    reasons = generate_reasons({"suspicious_keyword_count": count})
+    assert reasons == [
+        {"code": "SUSPICIOUS_KEYWORDS", "label": main.REASON_LABELS["SUSPICIOUS_KEYWORDS"]}
+    ]
+
+
+@pytest.mark.parametrize("count", [0, 1, None, True])
+def test_reason_mapping_suspicious_keywords_not_triggered(count):
+    assert generate_reasons({"suspicious_keyword_count": count}) == []
+
+
+def test_api_multiple_reasons_returned_together():
+    mock_result = {"prediction": 1, "phishing_probability": 0.88}
+    with patch("backend.main.predict_url", return_value=mock_result):
+        response = client.post(
+            "/api/v1/analyze",
+            json=_payload("http://192.168.1.1/login/verify?user=a@b"),
+        )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["verdict"] == "UNKNOWN"
+    assert body["reasons"] == [
+        {"code": "IP_HOST", "label": "IP address used as hostname"},
+        {"code": "NO_HTTPS", "label": "Connection does not use HTTPS"},
+        {"code": "AT_SYMBOL", "label": "URL contains an @ symbol"},
+        {"code": "SUSPICIOUS_KEYWORDS", "label": "URL contains suspicious keywords"},
     ]
 
 

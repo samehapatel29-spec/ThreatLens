@@ -35,4 +35,23 @@ def generate_reasons(features, url=None):
                 "label": "This link uses HTTP for a sensitive account or payment-related action."
             })
 
+    at_symbol = features.get("at_symbol")
+    if not isinstance(at_symbol, bool) and at_symbol == 1:
+        reasons.append({
+            "code": "AT_SYMBOL",
+            "label": "URL contains an @ symbol"
+        })
+
+    # Provisional explanatory heuristic (not a validated ML verdict threshold).
+    keyword_count = features.get("suspicious_keyword_count")
+    if (
+        not isinstance(keyword_count, bool)
+        and isinstance(keyword_count, (int, float))
+        and keyword_count >= 2
+    ):
+        reasons.append({
+            "code": "SUSPICIOUS_KEYWORDS",
+            "label": "URL contains suspicious keywords"
+        })
+
     return reasons
