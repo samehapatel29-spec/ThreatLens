@@ -6,6 +6,7 @@ import com.threatlens.app.network.AnalysisCallHandle
 import com.threatlens.app.network.AnalysisRequestCoordinator
 import com.threatlens.app.network.ThreatLensApiClient
 import com.threatlens.app.network.UrlInputValidator
+import com.threatlens.app.ui.screens.shouldDisplayRiskScore
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -263,6 +264,42 @@ class AnalysisParserAndValidatorTest {
         val (bad, badErr) = UrlInputValidator.validateBaseUrl("10.0.2.2:8000")
         assertNull(bad)
         assertNotNull(badErr)
+
+        listOf(
+            "http://10.0.2.2:8000/api/v1",
+            "http://10.0.2.2:8000/api/v1/analyze",
+            "http://10.0.2.2:8000?debug=1",
+            "http://10.0.2.2:8000/?debug=1",
+            "http://10.0.2.2:8000#section",
+            "http://10.0.2.2:8000/#section",
+        ).forEach { invalidBase ->
+            val (result, error) = UrlInputValidator.validateBaseUrl(invalidBase)
+            assertNull("Expected base URL to be rejected: $invalidBase", result)
+            assertNotNull("Expected error message for base URL: $invalidBase", error)
+        }
+    }
+
+    @Test
+    fun unknownVerdictNeverDisplaysRiskScoreEvenWhenNonNull() {
+        val unknownWithScore = com.threatlens.app.model.AnalysisResponse(
+            requestId = "req-unknown-score",
+            verdict = Verdict.UNKNOWN,
+            score = 0.85,
+            modelVersion = "unverified",
+            reasons = emptyList(),
+        )
+        val unknownWithoutScore = unknownWithScore.copy(score = null)
+        val safeWithScore = unknownWithScore.copy(verdict = Verdict.NO_THREAT_DETECTED)
+        val suspiciousWithScore = unknownWithScore.copy(verdict = Verdict.SUSPICIOUS)
+        val dangerousWithScore = unknownWithScore.copy(verdict = Verdict.DANGEROUS)
+        val safeWithoutScore = safeWithScore.copy(score = null)
+
+        assertFalse(shouldDisplayRiskScore(unknownWithScore))
+        assertFalse(shouldDisplayRiskScore(unknownWithoutScore))
+        assertFalse(shouldDisplayRiskScore(safeWithoutScore))
+        assertTrue(shouldDisplayRiskScore(safeWithScore))
+        assertTrue(shouldDisplayRiskScore(suspiciousWithScore))
+        assertTrue(shouldDisplayRiskScore(dangerousWithScore))
     }
 
     @Test

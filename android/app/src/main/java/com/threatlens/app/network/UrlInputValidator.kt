@@ -100,6 +100,15 @@ object UrlInputValidator {
             return null to "Backend server port must be between 1 and 65535."
         }
         validateHostFormat(host)?.let { return null to "Backend server URL is malformed." }
+        if (!uri.rawPath.isNullOrEmpty()) {
+            return null to "Backend server URL must not include a path."
+        }
+        if (uri.rawQuery != null) {
+            return null to "Backend server URL must not include query parameters."
+        }
+        if (uri.rawFragment != null) {
+            return null to "Backend server URL must not include a fragment."
+        }
         return trimmed to null
     }
 

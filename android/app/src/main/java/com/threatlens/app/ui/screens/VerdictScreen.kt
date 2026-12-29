@@ -135,6 +135,9 @@ private fun verdictPresentation(verdict: Verdict, statusNote: String?): VerdictP
         )
     }
 
+internal fun shouldDisplayRiskScore(response: AnalysisResponse): Boolean =
+    response.verdict != Verdict.UNKNOWN && response.score != null
+
 @Composable
 fun VerdictScreen(
     submittedUrl: String,
@@ -285,9 +288,9 @@ fun VerdictScreen(
                 }
             }
 
-            // Risk score card (only shown when backend returned a numeric score)
-            if (response.score != null) {
-                val clamped = response.score.coerceIn(0.0, 1.0)
+            // Risk score card (never displayed for UNKNOWN, even if backend returned a score)
+            if (shouldDisplayRiskScore(response)) {
+                val clamped = response.score!!.coerceIn(0.0, 1.0)
                 val percent = (clamped * 100).toInt()
                 SectionCard(
                     title = "Risk Score",
