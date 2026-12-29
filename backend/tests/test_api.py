@@ -93,11 +93,101 @@ def test_ip_host_emits_supported_reason():
 
     assert response.status_code == 200
     body = response.json()
+    assert body["verdict"] == "UNKNOWN"
+    assert body["reasons"] == [
+        {
+            "code": "IP_HOST",
+            "label": "IP address used as hostname",
+        },
+        {
+            "code": "NO_HTTPS",
+            "label": "Connection does not use HTTPS",
+        },
+    ]
+
+
+def test_ip_host_non_sensitive_http_emits_only_ip_host():
+    mock_result = {"prediction": 0, "phishing_probability": 0.25}
+    with patch("backend.main.predict_url", return_value=mock_result):
+        response = client.post("/api/v1/analyze", json=_payload("http://192.168.1.1/status"))
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["verdict"] == "UNKNOWN"
     assert body["reasons"] == [
         {
             "code": "IP_HOST",
             "label": "IP address used as hostname",
         }
+    ]
+
+
+def test_sensitive_http_url_produces_no_https_reason():
+    mock_result = {"prediction": 1, "phishing_probability": 0.85}
+    with patch("backend.main.predict_url", return_value=mock_result):
+        response = client.post("/api/v1/analyze", json=_payload("http://example.com/login"))
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["verdict"] == "UNKNOWN"
+    assert body["reasons"] == [
+        {
+            "code": "NO_HTTPS",
+            "label": "Connection does not use HTTPS",
+        }
+    ]
+
+
+def test_sensitive_https_url_does_not_produce_no_https_reason():
+    mock_result = {"prediction": 0, "phishing_probability": 0.15}
+    with patch("backend.main.predict_url", return_value=mock_result):
+        response = client.post("/api/v1/analyze", json=_payload("https://example.com/checkout"))
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["verdict"] == "UNKNOWN"
+    assert body["reasons"] == []
+
+
+def test_normal_http_url_does_not_produce_no_https_reason():
+    mock_result = {"prediction": 0, "phishing_probability": 0.1}
+    with patch("backend.main.predict_url", return_value=mock_result):
+        response = client.post("/api/v1/analyze", json=_payload("http://example.com/about"))
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["verdict"] == "UNKNOWN"
+    assert body["reasons"] == []
+
+
+def test_reasons_are_deduplicated_and_unsupported_codes_dropped():
+    mock_result = {"prediction": 1, "phishing_probability": 0.9}
+    fake_mapper_output = [
+        {"code": "IP_HOST", "label": "mapper ip label"},
+        {"code": "NO_HTTPS_SENSITIVE", "label": "mapper sensitive http label"},
+        {"code": "NO_HTTPS", "label": "duplicate no https"},
+        {"code": "TYPOSQUATTING_BRAND", "label": "unsupported"},
+        {"code": "RECENT_DOMAIN_AGE", "label": "unsupported"},
+        {"code": "UNKNOWN_CUSTOM_CODE", "label": "unsupported"},
+        "invalid-entry",
+        {"label": "missing-code"},
+    ]
+    with patch("backend.main.predict_url", return_value=mock_result):
+        with patch("backend.main.generate_reasons", return_value=fake_mapper_output):
+            response = client.post("/api/v1/analyze", json=_payload("http://192.168.1.1/login"))
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["verdict"] == "UNKNOWN"
+    assert body["reasons"] == [
+        {
+            "code": "IP_HOST",
+            "label": "IP address used as hostname",
+        },
+        {
+            "code": "NO_HTTPS",
+            "label": "Connection does not use HTTPS",
+        },
     ]
 
 

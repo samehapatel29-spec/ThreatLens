@@ -11,7 +11,9 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator
 
+from backend.feature_extraction import extract_features
 from backend.predict import predict_url
+from backend.reason_mapping import generate_reasons
 
 
 logger = logging.getLogger("threatlens.api")
@@ -113,6 +115,14 @@ REASON_LABELS: dict[ReasonCode, str] = {
     "NO_HTTPS": "Connection does not use HTTPS",
     "AT_SYMBOL": "URL contains an @ symbol",
     "SUSPICIOUS_KEYWORDS": "URL contains suspicious keywords",
+}
+
+_MAPPER_REASON_CODE_ALIASES: dict[str, ReasonCode] = {
+    "IP_HOST": "IP_HOST",
+    "NO_HTTPS": "NO_HTTPS",
+    "NO_HTTPS_SENSITIVE": "NO_HTTPS",
+    "AT_SYMBOL": "AT_SYMBOL",
+    "SUSPICIOUS_KEYWORDS": "SUSPICIOUS_KEYWORDS",
 }
 
 
@@ -322,17 +332,31 @@ def _map_verdict(prediction: int, probability: float) -> Verdict:
     return "SUSPICIOUS"
 
 
-def _build_reasons(is_ip_host: bool) -> List[Reason]:
-    """Return only reasons backed by implemented and verified features."""
+def _build_reasons(url: str, is_ip_host: bool) -> List[Reason]:
+    """Return deduplicated, API-supported reasons backed by actual URL features."""
     reasons: List[Reason] = []
+    seen_codes: set[ReasonCode] = set()
+
+    def _add_reason(code: ReasonCode) -> None:
+        if code not in seen_codes:
+            seen_codes.add(code)
+            reasons.append(Reason(code=code, label=REASON_LABELS[code]))
 
     if is_ip_host:
-        reasons.append(
-            Reason(
-                code="IP_HOST",
-                label=REASON_LABELS["IP_HOST"],
-            )
-        )
+        _add_reason("IP_HOST")
+
+    features = extract_features(url)
+    raw_reasons = generate_reasons(features, url=url)
+    if isinstance(raw_reasons, list):
+        for entry in raw_reasons:
+            if not isinstance(entry, dict):
+                continue
+            raw_code = entry.get("code")
+            if not isinstance(raw_code, str):
+                continue
+            mapped_code = _MAPPER_REASON_CODE_ALIASES.get(raw_code)
+            if mapped_code is not None:
+                _add_reason(mapped_code)
 
     return reasons
 
@@ -392,7 +416,7 @@ def analyze_url(request: URLRequest):
         result = predict_url(request.url)
         prediction, phishing_probability, model_version = _parse_prediction_result(result)
         verdict = _map_verdict(prediction, phishing_probability)
-        reasons = _build_reasons(is_ip_host=is_ip_host)
+        reasons = _build_reasons(url=request.url, is_ip_host=is_ip_host)
 
         logger.info(
             "request_id=%s status=200 verdict=%s model_version=%s",
