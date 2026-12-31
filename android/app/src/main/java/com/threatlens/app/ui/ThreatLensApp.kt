@@ -35,7 +35,7 @@ fun ThreatLensApp() {
     var inputError by remember { mutableStateOf<String?>(null) }
 
     val apiClient = remember {
-        ThreatLensApiClient(clientVersion = BuildConfig.VERSION_NAME)
+        ThreatLensApiClient()
     }
     val coordinator = remember { AnalysisRequestCoordinator() }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }

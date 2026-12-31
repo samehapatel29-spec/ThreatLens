@@ -1,10 +1,19 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val apiBaseUrl: String = (project.findProperty("threatlensApiBaseUrl") as? String)
+val localProperties = Properties().apply {
+    val localPropertiesFile = rootProject.file("local.properties")
+    if (localPropertiesFile.exists()) {
+        localPropertiesFile.inputStream().use { load(it) }
+    }
+}
+
+val apiBaseUrl: String = localProperties.getProperty("threatlensApiBaseUrl")
     ?.trim()
     ?.ifEmpty { "http://10.0.2.2:8000" }
     ?: "http://10.0.2.2:8000"
@@ -58,6 +67,10 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+    }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
 }
 

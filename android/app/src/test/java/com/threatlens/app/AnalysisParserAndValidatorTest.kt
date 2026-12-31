@@ -114,12 +114,8 @@ class AnalysisParserAndValidatorTest {
             "not-json",
             """{}""",
             """{"request_id":"r","verdict":"SAFE","score":0.1,"model_version":"v1","reasons":[]}""",
-            """{"request_id":"r","verdict":"NO_THREAT_DETECTED","score":1.5,"model_version":"v1","reasons":[]}""",
-            """{"request_id":"r","verdict":"NO_THREAT_DETECTED","score":-0.1,"model_version":"v1","reasons":[]}""",
-            """{"request_id":"r","verdict":"NO_THREAT_DETECTED","score":"0.1","model_version":"v1","reasons":[]}""",
             """{"request_id":"r","verdict":"SUSPICIOUS","score":0.5,"model_version":"","reasons":[]}""",
             """{"request_id":"r","verdict":"SUSPICIOUS","score":0.5,"model_version":"v1","reasons":"bad"}""",
-            """{"request_id":"r","verdict":"SUSPICIOUS","score":0.5,"model_version":"v1","reasons":[{"code":"IP_HOST"}]}""",
         )
 
         invalidPayloads.forEach { payload ->
@@ -127,6 +123,53 @@ class AnalysisParserAndValidatorTest {
             assertEquals("Expected UNKNOWN for payload: $payload", Verdict.UNKNOWN, outcome.response.verdict)
             assertNull(outcome.response.score)
         }
+    }
+
+    @Test
+    fun invalidOrMissingScoreKeepsVerdictAndDropsScore() {
+        // Score is optional display metadata; a bad value must never downgrade the verdict.
+        val payloads = listOf(
+            """{"request_id":"r","verdict":"NO_THREAT_DETECTED","score":1.5,"model_version":"v1","reasons":[]}""",
+            """{"request_id":"r","verdict":"SUSPICIOUS","score":-0.1,"model_version":"v1","reasons":[]}""",
+            """{"request_id":"r","verdict":"DANGEROUS","score":"0.9","model_version":"v1","reasons":[]}""",
+            """{"request_id":"r","verdict":"SUSPICIOUS","model_version":"v1","reasons":[]}""",
+            """{"request_id":"r","verdict":"DANGEROUS","score":null,"model_version":"v1","reasons":[]}""",
+        )
+
+        payloads.forEach { payload ->
+            val outcome = ThreatLensApiClient.parseSuccessResponse(payload) as AnalysisOutcome.Result
+            assertTrue(
+                "Verdict must not be downgraded for payload: $payload",
+                outcome.response.verdict != Verdict.UNKNOWN,
+            )
+            assertNull("Score must be dropped for payload: $payload", outcome.response.score)
+        }
+    }
+
+    @Test
+    fun invalidReasonEntriesAreSkippedWithoutDowngradingVerdict() {
+        val json = """
+            {
+              "request_id": "req-skip",
+              "verdict": "SUSPICIOUS",
+              "score": 0.5,
+              "model_version": "v1",
+              "reasons": [
+                {"code": "IP_HOST"},
+                {"label": "Missing code."},
+                {"code": "", "label": ""},
+                "not-an-object",
+                {"code": "VALID", "label": "A valid reason."}
+              ]
+            }
+        """.trimIndent()
+
+        val outcome = ThreatLensApiClient.parseSuccessResponse(json) as AnalysisOutcome.Result
+        assertEquals(Verdict.SUSPICIOUS, outcome.response.verdict)
+        assertEquals(0.5, outcome.response.score ?: -1.0, 0.0001)
+        assertEquals(1, outcome.response.reasons.size)
+        assertEquals("VALID", outcome.response.reasons[0].code)
+        assertEquals("A valid reason.", outcome.response.reasons[0].label)
     }
 
     @Test
@@ -205,15 +248,16 @@ class AnalysisParserAndValidatorTest {
 
         try {
             val port = serverSocket.localPort
-            val client = ThreatLensApiClient(clientVersion = "0.1.0")
+            val client = ThreatLensApiClient()
             val outcome = client.analyzeUrl("http://127.0.0.1:$port", "http://192.168.1.1/login")
             serverThread.join(3_000)
 
             assertTrue(receivedRequestLine.startsWith("POST /api/v1/analyze "))
 
             val sentJson = JSONObject(receivedBody)
+            assertEquals(1, sentJson.length())
             assertEquals("http://192.168.1.1/login", sentJson.getString("url"))
-            assertEquals("0.1.0", sentJson.getString("client_version"))
+            assertFalse(sentJson.has("client_version"))
 
             val result = outcome as AnalysisOutcome.Result
             assertEquals("srv-123", result.response.requestId)
@@ -232,7 +276,6 @@ class AnalysisParserAndValidatorTest {
         tempSocket.close()
 
         val client = ThreatLensApiClient(
-            clientVersion = "0.1.0",
             connectTimeoutMs = 1_500,
             readTimeoutMs = 1_500,
         )
