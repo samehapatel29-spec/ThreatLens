@@ -6,10 +6,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.mutableStateOf
 import com.threatlens.app.ui.ThreatLensApp
 import com.threatlens.app.ui.theme.ThreatLensTheme
 
 class MainActivity : ComponentActivity() {
+    private val sharedUrlState = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handleIncomingIntent(intent)
@@ -25,7 +28,7 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             ThreatLensTheme {
-                ThreatLensApp()
+                ThreatLensApp(sharedUrl = sharedUrlState.value)
             }
         }
     }
@@ -37,6 +40,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: android.content.Intent?) {
+        
         val rawUrl = when (intent?.action) {
             android.content.Intent.ACTION_VIEW -> intent.data?.toString()
             android.content.Intent.ACTION_SEND -> {
@@ -47,12 +51,16 @@ class MainActivity : ComponentActivity() {
             else -> null
         }
 
-        if (rawUrl != null) {
-            val cleanUrl = removeTrackingParams(rawUrl.trim())
-            android.util.Log.d("ThreatLens", "Clean URL: $cleanUrl")
+        val extractedUrl = extractHttpUrl(rawUrl)
+        if (extractedUrl != null) {
+            sharedUrlState.value = removeTrackingParams(extractedUrl)
         }
     }
-
+private fun extractHttpUrl(text: String?): String? {
+        if (text.isNullOrBlank()) return null
+        val match = Regex("""https?://[^\s<>"]+""", RegexOption.IGNORE_CASE).find(text)
+        return match?.value?.trimEnd('.', ',', ')', ']', ';', '"', '\'')
+    }
     private fun removeTrackingParams(url: String): String {
         return try {
             val uri = android.net.Uri.parse(url)
@@ -75,20 +83,20 @@ class MainActivity : ComponentActivity() {
             url
         }
     }
-}
 
-fun openInBrowser(context: android.content.Context, url: String) {
-    val intent = android.content.Intent(
-        android.content.Intent.ACTION_VIEW,
-        android.net.Uri.parse(url)
-    )
-    val myPackage = context.packageName
-    val browser = context.packageManager
-        .queryIntentActivities(intent, 0)
-        .firstOrNull { it.activityInfo.packageName != myPackage }
+    fun openInBrowser(context: android.content.Context, url: String) {
+        val intent = android.content.Intent(
+            android.content.Intent.ACTION_VIEW,
+            android.net.Uri.parse(url)
+        )
+        val myPackage = context.packageName
+        val browser = context.packageManager
+            .queryIntentActivities(intent, 0)
+            .firstOrNull { it.activityInfo.packageName != myPackage }
 
-    if (browser != null) {
-        intent.setPackage(browser.activityInfo.packageName)
-        context.startActivity(intent)
+        if (browser != null) {
+            intent.setPackage(browser.activityInfo.packageName)
+            context.startActivity(intent)
+        }
     }
 }

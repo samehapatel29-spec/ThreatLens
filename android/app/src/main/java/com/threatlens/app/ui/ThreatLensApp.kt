@@ -5,6 +5,7 @@ import android.os.Looper
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -19,6 +20,8 @@ import com.threatlens.app.ui.screens.LoadingScreen
 import com.threatlens.app.ui.screens.OnboardingScreen
 import com.threatlens.app.ui.screens.UrlInputScreen
 import com.threatlens.app.ui.screens.VerdictScreen
+import androidx.compose.ui.platform.LocalContext
+
 
 private sealed interface AppScreen {
     data object Onboarding : AppScreen
@@ -28,11 +31,19 @@ private sealed interface AppScreen {
 }
 
 @Composable
-fun ThreatLensApp() {
+fun ThreatLensApp(sharedUrl: String? = null) {
+    val context = LocalContext.current
     var currentScreen by remember { mutableStateOf<AppScreen>(AppScreen.Onboarding) }
     var urlText by remember { mutableStateOf("") }
     var baseUrlText by remember { mutableStateOf(BuildConfig.THREATLENS_API_BASE_URL) }
     var inputError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(sharedUrl) {
+        if (!sharedUrl.isNullOrBlank()) {
+            urlText = sharedUrl
+            inputError = null
+            currentScreen = AppScreen.UrlInput
+        }
+    }
 
     val apiClient = remember {
         ThreatLensApiClient(clientVersion = BuildConfig.VERSION_NAME)
@@ -164,6 +175,13 @@ fun ThreatLensApp() {
                 onRetry = {
                     startAnalysis(screen.submittedUrl)
                 },
+                onOpenInBrowser = {
+                            val browserIntent = android.content.Intent(
+                                android.content.Intent.ACTION_VIEW,
+                                android.net.Uri.parse(screen.submittedUrl),
+                            )
+                            context.startActivity(browserIntent)
+                        },
             )
         }
     }
