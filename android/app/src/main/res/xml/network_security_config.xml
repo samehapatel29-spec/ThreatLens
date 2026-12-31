@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Release network security policy: require HTTPS for all traffic.
+    Debug builds override this via src/debug/res/xml/network_security_config.xml
+    to allow local emulator/LAN HTTP testing against FastAPI.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>
