@@ -2,14 +2,12 @@ from urllib.parse import urlparse
 import ipaddress
 import re
 
-
 SUSPICIOUS_KEYWORDS = [
     "login", "verify", "account", "secure",
     "update", "password", "banking", "signin",
     "confirm", "wallet", "free", "bonus",
     "support", "payment", "webscr"
 ]
-
 
 FEATURE_NAMES = [
     "url_length",
@@ -29,34 +27,34 @@ FEATURE_NAMES = [
 
 
 def extract_features(url):
-
     url = url.strip()
 
     if not url:
         raise ValueError("URL cannot be empty")
 
-    # Add a scheme if the user hasn't provided one
     if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", url):
         url = "http://" + url
 
     parsed = urlparse(url)
 
+    # Normalize root homepage URLs
+    if parsed.path == "/" and not parsed.query and not parsed.fragment:
+        url = f"{parsed.scheme}://{parsed.netloc}"
+        parsed = urlparse(url)
+
     hostname = parsed.hostname or ""
     path = parsed.path or ""
     query = parsed.query or ""
 
-    # Check whether hostname is an IP address
     try:
         ipaddress.ip_address(hostname)
         is_ip = 1
     except ValueError:
         is_ip = 0
 
-    # Count subdomains (simple approximation)
     domain_parts = hostname.split(".") if hostname else []
     subdomain_count = max(0, len(domain_parts) - 2)
 
-    # Count suspicious keywords
     suspicious_count = sum(
         keyword in url.lower()
         for keyword in SUSPICIOUS_KEYWORDS

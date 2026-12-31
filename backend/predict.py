@@ -1,57 +1,276 @@
+import ipaddress
+from pathlib import Path
+from urllib.parse import urlparse
+
 import joblib
 import pandas as pd
+import tldextract
 
-from pathlib import Path
-from backend.feature_extraction import extract_features
+from backend.feature_extraction import extract_features, FEATURE_NAMES
+from backend.reason_mapping import generate_reasons
 
 
 MODEL_PATH = Path("models/phishing_model.joblib")
+VERIFIED_DOMAINS_PATH = Path("dataset/curated_legitimate_apex_v1.csv")
+
+# The production model file has no embedded version string.
+DEFAULT_MODEL_VERSION = "phishing-model-v1"
+
+# Verdict thresholds (provisional, from the candidate dataset preparation plan).
+T_LOW = 0.30
+T_HIGH = 0.70
+
+VERDICT_NO_THREAT = "NO_THREAT_DETECTED"
+VERDICT_SUSPICIOUS = "SUSPICIOUS"
+VERDICT_DANGEROUS = "DANGEROUS"
+VERDICT_UNKNOWN = "UNKNOWN"
 
 
-def predict_url(url):
+# Registered-domain extraction uses the fixed Public Suffix List already used
+# for domain-disjoint training, so allowlist matching follows real suffix rules.
+_PSL_PATH = Path("dataset/public_suffix_list.dat").resolve()
 
-    if not url or not url.strip():
-        raise ValueError("Please provide a valid URL.")
+_extractor = tldextract.TLDExtract(
+    suffix_list_urls=(_PSL_PATH.as_uri(),),
+    fallback_to_snapshot=False,
+)
 
-    if not MODEL_PATH.exists():
-        raise FileNotFoundError(
-            "Trained model not found. Train the model first."
+# Loaded once (at application startup via load_model) and reused per request.
+_MODEL = None
+_FEATURE_NAMES = None
+_MODEL_VERSION = None
+_VERIFIED_DOMAINS = None
+
+
+def _extract_host(url):
+    """Return the low-level host from a URL, or "" when there is none."""
+    parsed = urlparse(url if "://" in url else "http://" + url)
+    host = parsed.hostname
+    return host.lower().rstrip(".") if host else ""
+
+
+def _registered_domain(host):
+    """Return the PSL registrable domain for a host ("" for IPs/empty)."""
+    if not host:
+        return ""
+
+    try:
+        ipaddress.ip_address(host)
+        return ""
+    except ValueError:
+        pass
+
+    result = _extractor(host)
+
+    if result.top_domain_under_public_suffix:
+        return result.top_domain_under_public_suffix.lower()
+
+    return host.lower()
+
+
+def _load_verified_domains():
+    """Load the independently verified legitimate apex domains (once)."""
+    global _VERIFIED_DOMAINS
+
+    if _VERIFIED_DOMAINS is None:
+        domains = set()
+
+        if VERIFIED_DOMAINS_PATH.exists():
+            frame = pd.read_csv(VERIFIED_DOMAINS_PATH)
+
+            for _, row in frame.iterrows():
+                status = str(row.get("Verification_Status", "")).strip().upper()
+
+                if status != "VERIFIED":
+                    continue
+
+                try:
+                    is_legit = int(row.get("label", 0)) == 1
+                except (TypeError, ValueError):
+                    is_legit = False
+
+                if not is_legit:
+                    continue
+
+                registered = _registered_domain(
+                    _extract_host(str(row.get("URL", "")))
+                )
+
+                if registered:
+                    domains.add(registered)
+
+        _VERIFIED_DOMAINS = domains
+
+    return _VERIFIED_DOMAINS
+
+
+def _is_verified_allowlisted(host):
+    """Allow only an exact verified apex domain or its plain "www." host.
+
+    Deeper subdomains, lookalikes, userinfo tricks and suffix tricks are all
+    rejected because the resolved registrable domain must equal the host.
+    """
+    verified = _load_verified_domains()
+
+    if not verified or not host:
+        return False
+
+    host = host.lower().rstrip(".")
+    candidate = host[4:] if host.startswith("www.") else host
+    registered = _registered_domain(candidate)
+
+    if not registered:
+        return False
+
+    return candidate == registered and registered in verified
+
+
+def _is_apex(host, features):
+    """True when the host has no subdomain (the model's known bias region)."""
+    if features.get("subdomain_count") == 0:
+        return True
+
+    return bool(host) and host == _registered_domain(host)
+
+
+def load_model():
+    """Load the model exactly once and cache it for later requests."""
+    global _MODEL, _FEATURE_NAMES, _MODEL_VERSION
+
+    if _MODEL is None:
+        if not MODEL_PATH.exists():
+            raise FileNotFoundError(
+                "Trained model not found. Train the model first."
+            )
+
+        saved_data = joblib.load(MODEL_PATH)
+
+        _MODEL = saved_data["model"]
+        _FEATURE_NAMES = saved_data.get("feature_names", FEATURE_NAMES)
+        _MODEL_VERSION = saved_data.get(
+            "model_version", DEFAULT_MODEL_VERSION
         )
 
-    # Load trained model
-    saved_data = joblib.load(MODEL_PATH)
+    return _MODEL, _FEATURE_NAMES
 
-    model = saved_data["model"]
-    feature_names = saved_data["feature_names"]
 
-    # Extract features from submitted URL
-    features = extract_features(url)
+def get_model_version():
+    return _MODEL_VERSION or DEFAULT_MODEL_VERSION
 
-    # Convert features into a DataFrame
-    input_data = pd.DataFrame(
-        [features],
-        columns=feature_names
+
+def _classify(phishing_probability):
+    if phishing_probability >= T_HIGH:
+        return VERDICT_DANGEROUS
+
+    if phishing_probability >= T_LOW:
+        return VERDICT_SUSPICIOUS
+
+    return VERDICT_NO_THREAT
+
+
+def _apply_apex_guard(host, features, verdict):
+    """Guard against the documented apex feature collision.
+
+    At the apex the model cannot tell legitimate domains from phishing ones
+    (identical feature vectors). Without independent corroboration a DANGEROUS
+    model result is downgraded to UNKNOWN rather than trusted.
+    """
+    if verdict != VERDICT_DANGEROUS or not _is_apex(host, features):
+        return verdict, None
+
+    keyword_count = features.get("suspicious_keyword_count")
+
+    corroborating = (
+        features.get("at_symbol") == 1
+        or features.get("ip_address") == 1
+        or (
+            isinstance(keyword_count, int)
+            and not isinstance(keyword_count, bool)
+            and keyword_count > 0
+        )
     )
 
-    # Predict URL category
-    prediction = int(model.predict(input_data)[0])
+    if corroborating:
+        return verdict, None
 
-    # Get model probability
-    probabilities = model.predict_proba(input_data)[0]
-    phishing_probability = float(probabilities[
-        list(model.classes_).index(1)
-    ])
+    return VERDICT_UNKNOWN, "APEX_AMBIGUOUS"
 
-    if prediction == 1:
-        result = "Phishing"
+
+def _build_result(url, verdict, score, reasons):
+    # Legacy compatibility: existing clients understand only "Phishing" /
+    # "No threat detected". Anything that is not a confident, verified
+    # NO_THREAT_DETECTED is reported conservatively (never fail open).
+    if verdict == VERDICT_NO_THREAT:
+        prediction, result = 0, "No threat detected"
     else:
-        result = "No threat detected"
+        prediction, result = 1, "Phishing"
 
     return {
         "url": url,
+        "verdict": verdict,
+        "score": score,
+        "model_version": get_model_version(),
         "prediction": prediction,
         "result": result,
-        "phishing_probability": round(
-            phishing_probability, 4
-        )
+        "phishing_probability": score,
+        "reasons": reasons,
     }
+
+
+def predict_url(url):
+    if not url or not url.strip():
+        raise ValueError("Please provide a valid URL.")
+
+    host = _extract_host(url)
+
+    if not host:
+        raise ValueError("Please provide a valid URL.")
+
+    # Best-effort raw model score. The value is never rescaled; it is only
+    # used for verdict thresholds and left unchanged in the response.
+    score = None
+    features = None
+
+    try:
+        model, feature_names = load_model()
+
+        features = extract_features(url)
+
+        input_data = pd.DataFrame([features], columns=feature_names)
+        probabilities = model.predict_proba(input_data)[0]
+        phishing_probability = float(
+            probabilities[list(model.classes_).index(1)]
+        )
+        score = round(phishing_probability, 4)
+
+    except Exception:
+        score = None
+
+    # Channel C: model/API failure -> fail-safe UNKNOWN (never fail open).
+    # Checked before the allowlist so a service failure can never yield a safe
+    # verdict, even for a verified domain.
+    if score is None:
+        reasons = generate_reasons(
+            {},
+            url,
+            verdict=VERDICT_UNKNOWN,
+            cause="MODEL_UNAVAILABLE",
+        )
+        return _build_result(url, VERDICT_UNKNOWN, None, reasons)
+
+    # Channel B: verified-domain allowlist (independent of the model).
+    if _is_verified_allowlisted(host):
+        reasons = generate_reasons(
+            features or {},
+            url,
+            verdict=VERDICT_NO_THREAT,
+            cause="VERIFIED_ALLOWLIST",
+        )
+        return _build_result(url, VERDICT_NO_THREAT, score, reasons)
+
+    # Channel A: model decision with the apex-ambiguity guard.
+    verdict = _classify(score)
+    verdict, cause = _apply_apex_guard(host, features, verdict)
+    reasons = generate_reasons(features, url, verdict=verdict, cause=cause)
+
+    return _build_result(url, verdict, score, reasons)
