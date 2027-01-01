@@ -1,5 +1,6 @@
 package com.threatlens.app.network
 
+import android.util.Log
 import com.threatlens.app.model.AnalysisOutcome
 import com.threatlens.app.model.AnalysisResponse
 import com.threatlens.app.model.Reason
@@ -275,10 +276,12 @@ internal class AnalysisRequestCoordinator(
 }
 
 class ThreatLensApiClient(
-    private val clientVersion: String,
+    // Sent as required `client_version` field in POST /api/v1/analyze.
+    private val clientVersion: String = DEFAULT_CLIENT_VERSION,
     private val connectTimeoutMs: Int = 8_000,
     private val readTimeoutMs: Int = 12_000,
 ) {
+    private val sanitizedClientVersion: String = normalizeClientVersion(clientVersion)
     /**
      * Calls POST /api/v1/analyze synchronously. Must be invoked off the main thread.
      * Any network error, timeout, non-2xx server error, or invalid JSON payload
@@ -302,10 +305,13 @@ class ThreatLensApiClient(
         val endpoint = "$normalizedBase/api/v1/analyze"
         var connection: HttpURLConnection? = null
 
+        // TEMP DIAGNOSTIC: trace the exact runtime request URL (adb logcat -s ThreatLensApi).
+        Log.i(LOG_TAG, "Requesting POST $endpoint (client_version=$sanitizedClientVersion)")
+
         return try {
             val requestBody = JSONObject()
                 .put("url", submittedUrl)
-                .put("client_version", clientVersion)
+                .put("client_version", sanitizedClientVersion)
                 .toString()
                 .toByteArray(Charsets.UTF_8)
 
@@ -342,12 +348,16 @@ class ThreatLensApiClient(
             }
             val bodyText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
 
+            // TEMP DIAGNOSTIC: confirm the backend was actually reached.
+            Log.i(LOG_TAG, "Response HTTP $statusCode from $endpoint (${bodyText.length} chars)")
+
             if (callHandle?.isCancelled() == true) {
                 return AnalysisOutcome.Cancelled
             }
 
             handleHttpResponse(statusCode, bodyText)
-        } catch (_: SocketTimeoutException) {
+        } catch (e: SocketTimeoutException) {
+            logFailure(endpoint, e)
             if (callHandle?.isCancelled() == true) {
                 AnalysisOutcome.Cancelled
             } else {
@@ -355,7 +365,8 @@ class ThreatLensApiClient(
                     note = "The request timed out while contacting the ThreatLens backend.",
                 )
             }
-        } catch (_: UnknownHostException) {
+        } catch (e: UnknownHostException) {
+            logFailure(endpoint, e)
             if (callHandle?.isCancelled() == true) {
                 AnalysisOutcome.Cancelled
             } else {
@@ -363,7 +374,8 @@ class ThreatLensApiClient(
                     note = "Could not resolve the ThreatLens backend host. Check the server URL in settings.",
                 )
             }
-        } catch (_: ConnectException) {
+        } catch (e: ConnectException) {
+            logFailure(endpoint, e)
             if (callHandle?.isCancelled() == true) {
                 AnalysisOutcome.Cancelled
             } else {
@@ -371,7 +383,8 @@ class ThreatLensApiClient(
                     note = "Could not connect to the ThreatLens backend. Ensure the server is running and reachable from this device.",
                 )
             }
-        } catch (_: IOException) {
+        } catch (e: IOException) {
+            logFailure(endpoint, e)
             if (callHandle?.isCancelled() == true) {
                 AnalysisOutcome.Cancelled
             } else {
@@ -379,7 +392,8 @@ class ThreatLensApiClient(
                     note = "A network error occurred while contacting the ThreatLens backend.",
                 )
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            logFailure(endpoint, e)
             if (callHandle?.isCancelled() == true) {
                 AnalysisOutcome.Cancelled
             } else {
@@ -400,6 +414,22 @@ class ThreatLensApiClient(
     }
 
     internal companion object {
+        // TEMP DIAGNOSTIC: filter logs with: adb logcat -s ThreatLensApi
+        private const val LOG_TAG = "ThreatLensApi"
+        const val DEFAULT_CLIENT_VERSION = "0.1.0"
+        const val MAX_CLIENT_VERSION_LENGTH = 30
+
+        fun normalizeClientVersion(raw: String): String {
+            val cleaned = raw
+                .filterNot { it.isWhitespace() || it.code < 32 || it.code == 127 }
+                .take(MAX_CLIENT_VERSION_LENGTH)
+            return cleaned.ifEmpty { DEFAULT_CLIENT_VERSION }
+        }
+
+        private fun logFailure(endpoint: String, error: Exception) {
+            Log.e(LOG_TAG, "Network failure for $endpoint: ${error.javaClass.name}: ${error.message}", error)
+        }
+
         fun handleHttpResponse(statusCode: Int, bodyText: String): AnalysisOutcome {
             return when (statusCode) {
                 in 200..299 -> parseSuccessResponse(bodyText)
@@ -439,18 +469,14 @@ class ThreatLensApiClient(
             val verdict = Verdict.fromApiValue(verdictRaw)
                 ?: return unknownOutcome("The backend returned an unrecognized verdict.")
 
+            // Score is optional display metadata only. A missing, non-numeric, or
+            // out-of-range value is dropped (null) and must never change the verdict.
             val score = if (!json.has("score") || json.isNull("score")) {
                 null
             } else {
-                val rawScore = json.opt("score")
-                if (rawScore !is Number) {
-                    return unknownOutcome("The backend returned an invalid risk score.")
-                }
-                val parsed = rawScore.toDouble()
-                if (!parsed.isFinite() || parsed !in 0.0..1.0) {
-                    return unknownOutcome("The backend returned an out-of-range risk score.")
-                }
-                parsed
+                (json.opt("score") as? Number)
+                    ?.toDouble()
+                    ?.takeIf { it.isFinite() && it in 0.0..1.0 }
             }
 
             val modelVersion = if (json.has("model_version") && !json.isNull("model_version")) {
@@ -466,7 +492,6 @@ class ThreatLensApiClient(
                 val array = json.opt("reasons") as? JSONArray
                     ?: return unknownOutcome("The backend returned malformed reasons data.")
                 parseReasons(array)
-                    ?: return unknownOutcome("The backend returned an invalid reason entry.")
             }
 
             val statusNote = if (verdict == Verdict.UNKNOWN) {
@@ -491,13 +516,14 @@ class ThreatLensApiClient(
             )
         }
 
-        private fun parseReasons(array: JSONArray): List<Reason>? {
+        private fun parseReasons(array: JSONArray): List<Reason> {
             val result = mutableListOf<Reason>()
             for (index in 0 until array.length()) {
-                val item = array.opt(index) as? JSONObject ?: return null
-                val code = item.opt("code") as? String ?: return null
-                val label = item.opt("label") as? String ?: return null
-                if (code.isBlank() || label.isBlank()) return null
+                // A malformed individual reason is skipped; it must not downgrade the verdict.
+                val item = array.opt(index) as? JSONObject ?: continue
+                val code = item.opt("code") as? String ?: continue
+                val label = item.opt("label") as? String ?: continue
+                if (code.isBlank() || label.isBlank()) continue
                 result += Reason(code = code, label = label)
             }
             return result
