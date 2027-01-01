@@ -266,7 +266,7 @@ def predict_url(url):
             verdict=VERDICT_NO_THREAT,
             cause="VERIFIED_ALLOWLIST",
         )
-        return _build_result(url, VERDICT_NO_THREAT, score, reasons)
+        return _build_result(url, VERDICT_NO_THREAT, 0.0, reasons)
 
     # Channel A: model decision with the apex-ambiguity guard.
     verdict = _classify(score)
