@@ -305,11 +305,15 @@ def test_invalid_artifact_model_version_falls_back_to_unverified(
     artifact["model_version"] = invalid_version
 
     with patch("backend.predict.joblib.load", return_value=artifact):
-        result = predict.predict_url("https://example.com")
-        response = client.post(
-            "/api/v1/analyze",
-            json={"url": "https://example.com", "client_version": "0.1.0"},
-        )
+        with patch(
+            "backend.main.predict_url_with_timeout",
+            side_effect=lambda url, **_: predict.predict_url(url),
+        ):
+            result = predict.predict_url("https://example.com")
+            response = client.post(
+                "/api/v1/analyze",
+                json={"url": "https://example.com", "client_version": "0.1.0"},
+            )
 
     assert "model_version" not in result
     assert response.status_code == 200
@@ -324,11 +328,15 @@ def test_legacy_artifact_without_model_version_returns_unverified_via_api(tmp_pa
     assert "model_version" not in artifact
 
     with patch("backend.predict.joblib.load", return_value=artifact):
-        result = predict.predict_url("https://example.com")
-        response = client.post(
-            "/api/v1/analyze",
-            json={"url": "https://example.com", "client_version": "0.1.0"},
-        )
+        with patch(
+            "backend.main.predict_url_with_timeout",
+            side_effect=lambda url, **_: predict.predict_url(url),
+        ):
+            result = predict.predict_url("https://example.com")
+            response = client.post(
+                "/api/v1/analyze",
+                json={"url": "https://example.com", "client_version": "0.1.0"},
+            )
 
     assert "model_version" not in result
     assert response.status_code == 200

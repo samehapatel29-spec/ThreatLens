@@ -1,7 +1,13 @@
+import atexit
+import logging
+import math
+import multiprocessing
+import os
 import re
 import threading
+import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import joblib
 import pandas as pd
@@ -9,9 +15,15 @@ import pandas as pd
 from backend.feature_extraction import FEATURE_NAMES, extract_features
 
 
+logger = logging.getLogger("threatlens.predict")
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MODEL_PATH = REPO_ROOT / "models" / "phishing_model.joblib"
 MODEL_VERSION_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
+
+DEFAULT_INFERENCE_TIMEOUT_SECONDS = 10.0
+INFERENCE_TIMEOUT_ENV_VAR = "THREATLENS_INFERENCE_TIMEOUT_SECONDS"
+_WORKER_STOP_GRACE_SECONDS = 0.5
 
 _CACHE_LOCK = threading.Lock()
 _cached_artifact: dict[str, Any] | None = None
@@ -168,3 +180,245 @@ def predict_url(url):
         response["model_version"] = artifact["model_version"]
 
     return response
+
+
+def parse_inference_timeout(raw_value: str) -> float:
+    """Parse and strictly validate a positive finite timeout in seconds."""
+    if not isinstance(raw_value, str) or not raw_value.strip():
+        raise ValueError("Inference timeout must be a non-empty positive number.")
+    try:
+        timeout = float(raw_value.strip())
+    except ValueError as error:
+        raise ValueError("Inference timeout must be a valid number.") from error
+    if not math.isfinite(timeout) or timeout <= 0.0:
+        raise ValueError("Inference timeout must be a finite number greater than 0.")
+    return timeout
+
+
+def get_inference_timeout_seconds() -> float:
+    """Read THREATLENS_INFERENCE_TIMEOUT_SECONDS, falling back safely to 10.0s."""
+    raw_value = os.getenv(INFERENCE_TIMEOUT_ENV_VAR)
+    if raw_value is None or not raw_value.strip():
+        return DEFAULT_INFERENCE_TIMEOUT_SECONDS
+    try:
+        return parse_inference_timeout(raw_value)
+    except ValueError:
+        logger.warning(
+            "Invalid %s configuration; falling back to default %.1fs.",
+            INFERENCE_TIMEOUT_ENV_VAR,
+            DEFAULT_INFERENCE_TIMEOUT_SECONDS,
+        )
+        return DEFAULT_INFERENCE_TIMEOUT_SECONDS
+
+
+def _inference_worker(conn: Any) -> None:
+    """Persistent child-process loop that caches the model and runs predict_url()."""
+    global MODEL_PATH
+    try:
+        while True:
+            try:
+                message = conn.recv()
+            except EOFError:
+                break
+
+            if not isinstance(message, tuple) or len(message) != 2:
+                conn.send(("error", "ValueError"))
+                continue
+
+            url, model_path_str = message
+            if model_path_str is None:
+                break
+
+            try:
+                target_path = Path(model_path_str)
+                if MODEL_PATH != target_path:
+                    MODEL_PATH = target_path
+                result = predict_url(url)
+                conn.send(("ok", result))
+            except FileNotFoundError:
+                conn.send(("file_not_found",))
+            except Exception as error:
+                # Send only exception class name — never raw URLs or tracebacks.
+                conn.send(("error", type(error).__name__))
+    finally:
+        try:
+            conn.close()
+        except OSError:
+            pass
+
+
+class PersistentInferenceRunner:
+    """Runs inference in a single persistent child process with hard-kill timeouts.
+
+    - Preserves joblib model caching inside the child process across requests.
+    - Guarantees hard termination (terminate/kill) on timeout so stuck inference
+      does not keep running in the background.
+    - Bounds concurrency to one active worker process without spawning uncontrolled
+      workers under concurrent load.
+    """
+
+    def __init__(self, worker_fn: Callable[[Any], None] = _inference_worker) -> None:
+        self._worker_fn = worker_fn
+        self._ctx = multiprocessing.get_context("spawn")
+        self._lock = threading.Lock()
+        self._process: Any = None
+        self._conn: Any = None
+
+    def _start_worker_locked(self) -> None:
+        if self._process is not None and self._process.is_alive() and self._conn is not None:
+            return
+        self._stop_worker_locked()
+        parent_conn, child_conn = self._ctx.Pipe(duplex=True)
+        process: Any = None
+        try:
+            process = self._ctx.Process(
+                target=self._worker_fn,
+                args=(child_conn,),
+                daemon=True,
+            )
+            process.start()
+        except BaseException:
+            try:
+                child_conn.close()
+            except OSError:
+                pass
+            try:
+                parent_conn.close()
+            except OSError:
+                pass
+            if process is not None:
+                try:
+                    if process.is_alive():
+                        process.terminate()
+                        process.join(timeout=_WORKER_STOP_GRACE_SECONDS)
+                    if process.is_alive():
+                        process.kill()
+                        process.join(timeout=_WORKER_STOP_GRACE_SECONDS)
+                    if not process.is_alive():
+                        process.close()
+                except (OSError, ValueError):
+                    pass
+            raise
+        try:
+            child_conn.close()
+        except OSError:
+            pass
+        self._process = process
+        self._conn = parent_conn
+
+    def _stop_worker_locked(self) -> None:
+        conn = self._conn
+        process = self._process
+        self._conn = None
+        self._process = None
+
+        if conn is not None:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+        if process is not None:
+            if process.is_alive():
+                try:
+                    process.terminate()
+                except OSError:
+                    pass
+                process.join(timeout=_WORKER_STOP_GRACE_SECONDS)
+            if process.is_alive():
+                try:
+                    process.kill()
+                except OSError:
+                    pass
+                process.join(timeout=_WORKER_STOP_GRACE_SECONDS)
+            if not process.is_alive():
+                try:
+                    process.close()
+                except (OSError, ValueError):
+                    pass
+
+    def run(
+        self,
+        url: str,
+        model_path: Path,
+        timeout_seconds: float,
+    ) -> dict[str, Any]:
+        if not math.isfinite(timeout_seconds) or timeout_seconds <= 0.0:
+            raise ValueError("timeout_seconds must be a finite number greater than 0.")
+
+        deadline = time.monotonic() + timeout_seconds
+        acquired = self._lock.acquire(timeout=timeout_seconds)
+        if not acquired:
+            raise TimeoutError("Inference worker busy; request timed out.")
+
+        try:
+            self._start_worker_locked()
+            conn = self._conn
+            if conn is None:
+                raise RuntimeError("Inference worker failed to start.")
+
+            conn.send((url, str(model_path)))
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0 or not conn.poll(remaining):
+                self._stop_worker_locked()
+                raise TimeoutError("Inference exceeded configured timeout.")
+
+            reply = conn.recv()
+        except TimeoutError:
+            raise
+        except (EOFError, BrokenPipeError, OSError) as error:
+            self._stop_worker_locked()
+            raise RuntimeError("Inference worker connection failed.") from error
+        finally:
+            self._lock.release()
+
+        if not isinstance(reply, tuple) or not reply:
+            raise RuntimeError("Inference worker returned an invalid message.")
+
+        status = reply[0]
+        if status == "ok" and len(reply) == 2:
+            return reply[1]
+        if status == "file_not_found":
+            raise FileNotFoundError("Trained model not found. Train the model first.")
+        if status == "error" and len(reply) == 2:
+            raise RuntimeError(f"Inference failed ({reply[1]}).")
+        raise RuntimeError("Inference worker returned an unrecognized response.")
+
+    def shutdown(self) -> None:
+        with self._lock:
+            self._stop_worker_locked()
+
+    def current_pid(self) -> int | None:
+        process = self._process
+        if process is None or not process.is_alive():
+            return None
+        return process.pid
+
+
+_default_runner = PersistentInferenceRunner()
+atexit.register(_default_runner.shutdown)
+
+
+def shutdown_inference_worker() -> None:
+    """Terminate the persistent inference worker process cleanly."""
+    _default_runner.shutdown()
+
+
+def predict_url_with_timeout(
+    url: str,
+    timeout_seconds: float | None = None,
+) -> dict[str, Any]:
+    """Run URL prediction in the persistent worker process with a hard timeout."""
+    if not url or not url.strip():
+        raise ValueError("Please provide a valid URL.")
+
+    if not MODEL_PATH.exists():
+        raise FileNotFoundError("Trained model not found. Train the model first.")
+
+    effective_timeout = (
+        get_inference_timeout_seconds()
+        if timeout_seconds is None
+        else timeout_seconds
+    )
+    return _default_runner.run(url, MODEL_PATH, effective_timeout)
