@@ -276,11 +276,12 @@ internal class AnalysisRequestCoordinator(
 }
 
 class ThreatLensApiClient(
-    // Retained for API compatibility/telemetry; the backend request body sends only the URL.
-    private val clientVersion: String = "",
+    // Sent as required `client_version` field in POST /api/v1/analyze.
+    private val clientVersion: String = DEFAULT_CLIENT_VERSION,
     private val connectTimeoutMs: Int = 8_000,
     private val readTimeoutMs: Int = 12_000,
 ) {
+    private val sanitizedClientVersion: String = normalizeClientVersion(clientVersion)
     /**
      * Calls POST /api/v1/analyze synchronously. Must be invoked off the main thread.
      * Any network error, timeout, non-2xx server error, or invalid JSON payload
@@ -305,11 +306,12 @@ class ThreatLensApiClient(
         var connection: HttpURLConnection? = null
 
         // TEMP DIAGNOSTIC: trace the exact runtime request URL (adb logcat -s ThreatLensApi).
-        Log.i(LOG_TAG, "Requesting POST $endpoint (client_version=$clientVersion)")
+        Log.i(LOG_TAG, "Requesting POST $endpoint (client_version=$sanitizedClientVersion)")
 
         return try {
             val requestBody = JSONObject()
                 .put("url", submittedUrl)
+                .put("client_version", sanitizedClientVersion)
                 .toString()
                 .toByteArray(Charsets.UTF_8)
 
@@ -414,6 +416,15 @@ class ThreatLensApiClient(
     internal companion object {
         // TEMP DIAGNOSTIC: filter logs with: adb logcat -s ThreatLensApi
         private const val LOG_TAG = "ThreatLensApi"
+        const val DEFAULT_CLIENT_VERSION = "0.1.0"
+        const val MAX_CLIENT_VERSION_LENGTH = 30
+
+        fun normalizeClientVersion(raw: String): String {
+            val cleaned = raw
+                .filterNot { it.isWhitespace() || it.code < 32 || it.code == 127 }
+                .take(MAX_CLIENT_VERSION_LENGTH)
+            return cleaned.ifEmpty { DEFAULT_CLIENT_VERSION }
+        }
 
         private fun logFailure(endpoint: String, error: Exception) {
             Log.e(LOG_TAG, "Network failure for $endpoint: ${error.javaClass.name}: ${error.message}", error)

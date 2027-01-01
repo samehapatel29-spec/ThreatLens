@@ -255,9 +255,12 @@ class AnalysisParserAndValidatorTest {
             assertTrue(receivedRequestLine.startsWith("POST /api/v1/analyze "))
 
             val sentJson = JSONObject(receivedBody)
-            assertEquals(1, sentJson.length())
+            assertEquals(2, sentJson.length())
             assertEquals("http://192.168.1.1/login", sentJson.getString("url"))
-            assertFalse(sentJson.has("client_version"))
+            val sentVersion = sentJson.getString("client_version")
+            assertEquals(ThreatLensApiClient.DEFAULT_CLIENT_VERSION, sentVersion)
+            assertTrue(sentVersion.length in 1..ThreatLensApiClient.MAX_CLIENT_VERSION_LENGTH)
+            assertFalse(sentVersion.any { it.isWhitespace() || it.code < 32 || it.code == 127 })
 
             val result = outcome as AnalysisOutcome.Result
             assertEquals("srv-123", result.response.requestId)
@@ -267,6 +270,17 @@ class AnalysisParserAndValidatorTest {
         } finally {
             serverSocket.close()
         }
+    }
+
+    @Test
+    fun clientVersionNormalizationCompliesWithBackendRules() {
+        assertEquals("0.1.0", ThreatLensApiClient.normalizeClientVersion(""))
+        assertEquals("0.1.0", ThreatLensApiClient.normalizeClientVersion("   \t\n"))
+        assertEquals("1.2.3-beta", ThreatLensApiClient.normalizeClientVersion(" 1.2.3-beta\n "))
+        assertEquals("1.2.3", ThreatLensApiClient.normalizeClientVersion("1.2\u0000.3\u007F"))
+        val truncated = ThreatLensApiClient.normalizeClientVersion("v" + "1".repeat(50))
+        assertEquals(ThreatLensApiClient.MAX_CLIENT_VERSION_LENGTH, truncated.length)
+        assertFalse(truncated.any { it.isWhitespace() || it.code < 32 || it.code == 127 })
     }
 
     @Test
