@@ -12,8 +12,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator
 
 from backend.feature_extraction import extract_features
-from backend.predict import predict_url
+from backend.predict import (
+    get_inference_timeout_seconds,
+    predict_url,
+    predict_url_with_timeout,
+)
 from backend.reason_mapping import generate_reasons
+
+_DEFAULT_PREDICT_URL = predict_url
 
 
 logger = logging.getLogger("threatlens.api")
@@ -413,7 +419,13 @@ def analyze_url(request: URLRequest):
 
     # Step 2: Run ML inference & validate output (any failure -> fail-safe UNKNOWN).
     try:
-        result = predict_url(request.url)
+        if predict_url is _DEFAULT_PREDICT_URL:
+            result = predict_url_with_timeout(
+                request.url,
+                timeout_seconds=get_inference_timeout_seconds(),
+            )
+        else:
+            result = predict_url(request.url)
         prediction, phishing_probability, model_version = _parse_prediction_result(result)
         verdict = _map_verdict(prediction, phishing_probability)
         reasons = _build_reasons(url=request.url, is_ip_host=is_ip_host)
