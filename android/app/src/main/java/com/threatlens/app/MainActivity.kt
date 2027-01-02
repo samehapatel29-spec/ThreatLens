@@ -1,5 +1,6 @@
 package com.threatlens.app
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -7,11 +8,14 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
+import com.threatlens.app.intent.IncomingLinkRequest
+import com.threatlens.app.intent.IncomingLinkSanitizer
 import com.threatlens.app.ui.ThreatLensApp
 import com.threatlens.app.ui.theme.ThreatLensTheme
 
 class MainActivity : ComponentActivity() {
-    private val sharedUrlState = mutableStateOf<String?>(null)
+    private val incomingLinkState = mutableStateOf<IncomingLinkRequest?>(null)
+    private var incomingLinkCounter = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -28,75 +32,36 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             ThreatLensTheme {
-                ThreatLensApp(sharedUrl = sharedUrlState.value)
+                ThreatLensApp(incomingLink = incomingLinkState.value)
             }
         }
     }
 
-    override fun onNewIntent(intent: android.content.Intent) {
+    override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingIntent(intent)
     }
 
-    private fun handleIncomingIntent(intent: android.content.Intent?) {
-        
+    private fun handleIncomingIntent(intent: Intent?) {
         val rawUrl = when (intent?.action) {
-            android.content.Intent.ACTION_VIEW -> intent.data?.toString()
-            android.content.Intent.ACTION_SEND -> {
+            Intent.ACTION_VIEW -> intent.data?.toString()
+            Intent.ACTION_SEND -> {
                 if (intent.type == "text/plain") {
-                    intent.getStringExtra(android.content.Intent.EXTRA_TEXT)
+                    intent.getStringExtra(Intent.EXTRA_TEXT)
                 } else null
             }
             else -> null
         }
 
-        val extractedUrl = extractHttpUrl(rawUrl)
-        if (extractedUrl != null) {
-            sharedUrlState.value = removeTrackingParams(extractedUrl)
-        }
-    }
-private fun extractHttpUrl(text: String?): String? {
-        if (text.isNullOrBlank()) return null
-        val match = Regex("""https?://[^\s<>"]+""", RegexOption.IGNORE_CASE).find(text)
-        return match?.value?.trimEnd('.', ',', ')', ']', ';', '"', '\'')
-    }
-    private fun removeTrackingParams(url: String): String {
-        return try {
-            val uri = android.net.Uri.parse(url)
-            if (uri.queryParameterNames.isEmpty()) return url
+        // Malformed links, missing URLs and non-HTTP(S) schemes are ignored safely.
+        val extractedUrl = IncomingLinkSanitizer.extractHttpUrl(rawUrl) ?: return
+        val sanitizedUrl = IncomingLinkSanitizer.sanitizeIncomingUrl(extractedUrl)
 
-            val blockedParams = setOf(
-                "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
-                "fbclid", "gclid", "igshid", "si", "ref"
-            )
-            val builder = uri.buildUpon().clearQuery()
-            for (name in uri.queryParameterNames) {
-                if (name.lowercase() !in blockedParams) {
-                    uri.getQueryParameters(name).forEach { value ->
-                        builder.appendQueryParameter(name, value)
-                    }
-                }
-            }
-            builder.build().toString()
-        } catch (e: Exception) {
-            url
-        }
-    }
-
-    fun openInBrowser(context: android.content.Context, url: String) {
-        val intent = android.content.Intent(
-            android.content.Intent.ACTION_VIEW,
-            android.net.Uri.parse(url)
+        incomingLinkCounter += 1
+        incomingLinkState.value = IncomingLinkRequest(
+            url = sanitizedUrl,
+            eventId = incomingLinkCounter,
         )
-        val myPackage = context.packageName
-        val browser = context.packageManager
-            .queryIntentActivities(intent, 0)
-            .firstOrNull { it.activityInfo.packageName != myPackage }
-
-        if (browser != null) {
-            intent.setPackage(browser.activityInfo.packageName)
-            context.startActivity(intent)
-        }
     }
 }
