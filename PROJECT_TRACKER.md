@@ -34,6 +34,7 @@ Contract reference: [ARCHITECTURE.md](ARCHITECTURE.md).
 | :--- | :--- | :--- | :--- |
 | P1-03 | Freeze `POST /api/v1/analyze` contract (`request_id`, `verdict`, `score`, `model_version`, `reasons[]`) | Shubham, Sameha | Contract in [ARCHITECTURE.md](ARCHITECTURE.md); implemented in [backend/main.py](backend/main.py) |
 | P1-05 | Root docs aligned to Android-first v1.1 (`README.md`, `RULES.md`, `ARCHITECTURE.md`) | Sameha | Execution plan v1.1 records `[x]` |
+| P4-01 | Server-side URL validation (http/https only, ≤2048 chars, reject `userinfo`, no outbound fetch) + no SSRF | Shubham, Sameha | One shared lexical validator `validate_url()` in [backend/predict.py](backend/predict.py), reused by the request schema in [backend/main.py](backend/main.py) (`URLRequest`); rejects scheme-less input, embedded `userinfo`, whitespace, malformed hosts, invalid IPv4/labels and bad ports; **valid IPv6 literals preserved**; purely lexical (no DNS/outbound fetch) ⇒ SSRF-safe; suites [backend/tests/test_api_security.py](backend/tests/test_api_security.py) + [backend/tests/test_url_validation.py](backend/tests/test_url_validation.py); `pytest backend/tests -q` → **160 passed** |
 | P4-02 | Load ML model once at startup (not per request); clean failure if artifact missing | Shubham, Sameha | `load_model()` + FastAPI `lifespan` in [backend/predict.py](backend/predict.py), [backend/main.py](backend/main.py); model hash verified (below) |
 | P4-03 | Mandatory ML leakage audit (dedup, group-aware split by registrable domain) | Sameha | [testing/ml_audit_report.md](testing/ml_audit_report.md), [testing/domain_split_audit.py](testing/domain_split_audit.py), [testing/apex_bias_experiment_results.json](testing/apex_bias_experiment_results.json) |
 | P4-05 | Feature-to-reason mapper emits only genuinely computed signals | Shubham, Sameha | [backend/reason_mapping.py](backend/reason_mapping.py); wired in [backend/main.py](backend/main.py); `pytest backend/tests -q` → **49 passed** |
@@ -50,7 +51,6 @@ Contract reference: [ARCHITECTURE.md](ARCHITECTURE.md).
 | :--- | :--- | :--- | :--- | :--- |
 | P1-01 | Backend/ML inventory note | Shubham, Sameha | Audit content in [testing/ml_audit_report.md](testing/ml_audit_report.md), [testing/technical_research.md](testing/technical_research.md) | No dedicated `docs/` inventory note yet |
 | P1-04 | Feature-to-Reason Mapping Contract | Sameha | Implemented: `IP_HOST`, `NO_HTTPS_SENSITIVE`, `AT_SYMBOL`, `SUSPICIOUS_KEYWORDS`, `NO_HTTPS`, `MODEL_HIGH_RISK/MEDIUM_RISK`, `APEX_AMBIGUOUS`, `MODEL_UNAVAILABLE`, `ALLOWLISTED_VERIFIED_DOMAIN` | Contract codes `TYPOSQUATTING_BRAND` and `RECENT_DOMAIN_AGE` are **not computable** from the current 13 features (see L-06) |
-| P4-01 | Server-side URL validation (http/https, ≤2048, reject `userinfo`, no outbound fetch) | Shubham, Sameha | Length enforced (`min_length=1`, `max_length=2048`) + no outbound HTTP/DNS fetch (privacy-first) | Scheme and `userinfo` rejection **not** enforced — see B-03 |
 | P4-04 | Hard-negative legitimate URL tests + threshold tuning | Sameha | 14 curated Indian domains verified; thresholds provisionally `0.30 / 0.70` | Candidate FPR criterion unmet; thresholds untuned — see B-01/B-08 |
 | P2-04 | HTTPS-only transport + redacted logging | Shubham, Ibrahim | Backend logs no raw URLs (`backend/main.py`, `backend/predict.py`) | Android transport handling unverifiable (no Android module) |
 | P6-02 | Fail-safe fault injection | All | Backend fail-safe proven (model failure ⇒ `UNKNOWN`) | Airplane-mode / timeout / 5xx fault injection on Android not run |
@@ -92,7 +92,7 @@ Contract reference: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 | ID | Task | Owner | Status |
 | :--- | :--- | :--- | :--- |
-| P4-01 | Server-side URL validation + no SSRF | Shubham, Sameha | IN PROGRESS (B-03) |
+| P4-01 | Server-side URL validation + no SSRF | Shubham, Sameha | VERIFIED |
 | P4-02 | Load model once at startup | Shubham, Sameha | VERIFIED |
 | P4-03 | ML leakage audit | Sameha | VERIFIED |
 | P4-04 | Hard-negative tests + threshold tuning | Sameha | IN PROGRESS (B-01, B-08) |
@@ -113,7 +113,7 @@ Contract reference: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 | ID | Task | Owner | Status |
 | :--- | :--- | :--- | :--- |
-| P6-01 | URL validation & privacy-stripping matrix | Ibrahim, Shubham | BLOCKED (B-09); backend subset partially covered by B-03 |
+| P6-01 | URL validation & privacy-stripping matrix | Ibrahim, Shubham | BLOCKED (B-09); backend subset covered by B-03 (resolved) |
 | P6-02 | Fail-safe fault injection | All | IN PROGRESS |
 | P6-03 | Source-app compatibility matrix | Ibrahim, Shubhangi | BLOCKED (B-09) |
 | P6-04 | Freeze release candidate APK + tag | Sameha | PENDING |
@@ -144,7 +144,7 @@ Contract reference: [ARCHITECTURE.md](ARCHITECTURE.md).
 | :--- | :--- | :--- | :--- | :--- |
 | B-01 | HIGH | ML | Apex-correction candidate is **not promotable**: verified-domain holdout FPR @0.5 = 3/6 = **0.50** for both baseline and candidate (bar is ≤5%) | [testing/apex_bias_experiment_results.json](testing/apex_bias_experiment_results.json) |
 | B-02 | MEDIUM | ML | Candidate evaluation gaps: holdout n=6 (unreliable); the 13,853-row expanded apex list was never used in training; no apex-slice phishing recall; no FPR-at-threshold reported | [testing/run_apex_bias_experiment.py](testing/run_apex_bias_experiment.py), [testing/candidate_dataset_preparation_plan.md](testing/candidate_dataset_preparation_plan.md) |
-| B-03 | MEDIUM | Backend/Integration | Non-`http(s)` schemes and `userinfo` are **accepted** server-side (only length enforced). Probe: `ftp://example.com` → `UNKNOWN`; `javascript:alert(1)` → `UNKNOWN`; `https://user:pass@example.com` → `DANGEROUS`. Low SSRF risk (no outbound fetch) but the frozen contract says reject | [backend/predict.py](backend/predict.py) (`_extract_host`), probe run 2027-01-02 |
+| B-03 | MEDIUM | Backend/Integration | **RESOLVED 2027-01-02** — non-`http(s)` schemes, scheme-less input, embedded `userinfo`, missing/malformed hosts, invalid IPv4/labels, bad ports and leading/trailing whitespace are now **rejected** by one shared validator before inference (was: accepted, only length enforced). Probes `ftp://example.com`, `javascript:alert(1)`, `https://user:pass@example.com`, `example.com` → HTTP **422**. Valid IPv6 literals are preserved; no outbound fetch ⇒ low SSRF risk | [backend/predict.py](backend/predict.py) (`validate_url`); [backend/main.py](backend/main.py) (`URLRequest`); [backend/tests/test_api_security.py](backend/tests/test_api_security.py), [backend/tests/test_url_validation.py](backend/tests/test_url_validation.py); `pytest backend/tests -q` → 160 passed |
 | B-04 | LOW | ML | Residual model false negative: `https://paytm.com.evil.com` → `NO_THREAT_DETECTED` (score 0.0097). The verdict layer is model-driven for non-apex, non-allowlisted hosts | Probe run 2027-01-02 |
 | B-05 | LOW | Frontend (legacy) | [frontend/script.js](frontend/script.js) compares `data.prediction === "Phishing"` (int vs string) → legacy web UI always shows “safe” | Source inspection |
 | B-06 | INFO | Data | The 97 `.bank.in` RBI domains are source-listed only, **not** independently verified → deliberately excluded from the allowlist | [dataset/rbi_verified_bank_domains.csv](dataset/rbi_verified_bank_domains.csv) |
@@ -202,3 +202,5 @@ Contract reference: [ARCHITECTURE.md](ARCHITECTURE.md).
 | 2027-01-02 | Sameha | Fail-safe ordering fix (model failure checked before allowlist) + regression test | 49 passed (incl. `test_allowlisted_domain_returns_unknown_on_model_failure`) |
 | 2027-01-02 | Sameha | Final verification: model integrity, Indian domains, apex/deceptive cases, RBI non-allowlisting, scheme probe | §6 evidence table; B-03 recorded |
 | 2027-01-02 | Sameha | Created this central tracker (no prior tracker found) | This file |
+| 2027-01-02 | Shubham (Backend) | Strict server-side URL validation + SSRF hardening: `URLRequest` validator rejects non-`http(s)` schemes, embedded `userinfo`, missing hostnames, malformed/out-of-range ports and leading/trailing whitespace (≤2048 unchanged); legacy `/analyze` no longer echoes the raw URL (data minimisation); `AnalyzeResponse.verdict` frozen to a `Literal` enum; runtime model/PSL/allowlist paths anchored to the repo root so they resolve from any working directory. **B-03 resolved.** | [backend/main.py](backend/main.py), [backend/predict.py](backend/predict.py), [backend/tests/test_api_security.py](backend/tests/test_api_security.py); `pytest backend/tests -q` → **104 passed**; `git diff --check` clean |
+| 2027-01-02 | Shubham (Backend) | **Unified URL validation reconciliation (P4-01/B-03).** One shared lexical validator `validate_url()` in `backend/predict.py` now serves both the API boundary (`backend/main.py`) and the inference layer — no duplicated validation. Strict contract (http/https only, reject scheme-less input, leading/trailing whitespace, embedded `userinfo`, missing hostname, invalid ports, ≤2048) merged with remote hostname checks (malformed hostnames, invalid IPv4, invalid labels) while **preserving valid IPv6 literals** (spec does not prohibit them). Local repo-root runtime paths retained; API contract unchanged (4 verdicts, `Literal` enum, no raw URL in legacy `/analyze`, fail-safe `UNKNOWN`). Both test suites retained ([test_api_security.py](backend/tests/test_api_security.py), [test_url_validation.py](backend/tests/test_url_validation.py)). | `pytest backend/tests -q` → **160 passed, 0 failed**; `git diff --check` clean |

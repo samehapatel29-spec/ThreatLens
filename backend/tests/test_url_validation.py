@@ -3,6 +3,10 @@
 Only http/https URLs with a well-formed hostname and no embedded userinfo are
 accepted. Validation is purely lexical: the submitted URL is never fetched and
 is never echoed in error messages, so credentials cannot leak.
+
+This suite exercises the single shared validator
+(`backend.predict.validate_url`) that is reused by both the API boundary
+(`backend/main.py`) and the inference layer.
 """
 
 import pytest
@@ -91,7 +95,7 @@ UNDERSCORE_HOST_URLS = [
 
 @pytest.mark.parametrize("url", VALID_URLS)
 def test_valid_http_https_are_accepted(url):
-    normalized = predict._normalize_url(url)
+    normalized = predict.validate_url(url)
     assert normalized.startswith(("http://", "https://"))
 
 
@@ -106,8 +110,12 @@ def test_valid_urls_return_a_verdict(url):
     }
 
 
-def test_scheme_less_input_keeps_http_default():
-    assert predict._normalize_url("example.com") == "http://example.com"
+def test_scheme_less_input_is_rejected():
+    # Unified contract: an explicit http/https scheme is mandatory, so
+    # scheme-less input is refused (the historical http-default is dropped).
+    with pytest.raises(ValueError) as excinfo:
+        predict.validate_url("example.com")
+    assert str(excinfo.value) == predict._INVALID_URL_MESSAGE
 
 
 # --- Rejected inputs --------------------------------------------------------
@@ -137,7 +145,7 @@ def test_missing_or_malformed_host_is_rejected(url):
 
 @pytest.mark.parametrize("url", VALID_PORT_URLS)
 def test_valid_ports_are_accepted(url):
-    assert predict._normalize_url(url).startswith(("http://", "https://"))
+    assert predict.validate_url(url).startswith(("http://", "https://"))
 
 
 @pytest.mark.parametrize("url", INVALID_PORT_URLS)
@@ -167,7 +175,7 @@ def test_hyphen_edged_labels_are_rejected(url):
     "url", ["http://ex-ample.com", "https://my-site.co.in"]
 )
 def test_inner_hyphens_are_accepted(url):
-    assert predict._normalize_url(url).startswith(("http://", "https://"))
+    assert predict.validate_url(url).startswith(("http://", "https://"))
 
 
 # --- Underscores in hostnames -----------------------------------------------
@@ -179,13 +187,13 @@ def test_underscore_hostnames_are_rejected(url):
     assert str(excinfo.value) == predict._INVALID_URL_MESSAGE
 
 
-# --- IPv6 literals (documented contract decision: rejected) ------------------
+# --- IPv6 literals (contract decision: valid IPv6 is preserved) -------------
 
 @pytest.mark.parametrize("url", IPV6_LITERAL_URLS)
-def test_ipv6_literals_are_rejected(url):
-    with pytest.raises(ValueError) as excinfo:
-        predict_url(url)
-    assert str(excinfo.value) == predict._IPV6_UNSUPPORTED_MESSAGE
+def test_valid_ipv6_literals_are_accepted(url):
+    # The project specification does not prohibit IPv6, so a well-formed IPv6
+    # literal host must pass validation rather than be refused.
+    assert predict.validate_url(url).startswith(("http://", "https://"))
 
 
 @pytest.mark.parametrize("url", MALFORMED_BRACKET_URLS)

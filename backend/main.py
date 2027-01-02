@@ -1,12 +1,17 @@
 import uuid
 from contextlib import asynccontextmanager
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
-from backend.predict import predict_url, load_model, get_model_version
+from backend.predict import (
+    predict_url,
+    load_model,
+    get_model_version,
+    validate_url,
+)
 from backend.reason_mapping import generate_reasons
 
 
@@ -44,11 +49,26 @@ app.add_middleware(
 class URLRequest(BaseModel):
     url: str = Field(min_length=1, max_length=2048)
 
+    @field_validator("url")
+    @classmethod
+    def check_url(cls, value: str) -> str:
+        # Single source of truth for URL validation, shared with the inference
+        # layer via backend.predict.validate_url. Raising ValueError here is
+        # surfaced by FastAPI as a 422 validation error. No DNS or network
+        # access is performed.
+        validate_url(value)
+        return value
+
 
 # Canonical contract response (Android-first architecture).
 class AnalyzeResponse(BaseModel):
     request_id: str
-    verdict: str
+    verdict: Literal[
+        "NO_THREAT_DETECTED",
+        "SUSPICIOUS",
+        "DANGEROUS",
+        "UNKNOWN",
+    ]
     score: Optional[float] = None
     model_version: str
     reasons: List[dict]
@@ -122,5 +142,9 @@ def analyze_url(request: URLRequest):
             status_code=503,
             detail="This link could not be verified right now."
         )
+
+    # Data minimisation: never echo the raw submitted URL back over the API.
+    # It can embed credentials or tokens (e.g. https://user:pw@host/?token=...).
+    result.pop("url", None)
 
     return result
