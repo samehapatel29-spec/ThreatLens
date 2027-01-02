@@ -53,7 +53,7 @@ document.querySelectorAll(".nav-links a").forEach(link => {
 
 
 // =====================================
-// URL INPUT VALIDATION
+// URL ANALYSIS (API INTEGRATION)
 // =====================================
 
 const urlForm = document.getElementById("urlForm");
@@ -61,71 +61,254 @@ const urlInput = document.getElementById("urlInput");
 const checkButton = document.getElementById("checkButton");
 const resultArea = document.getElementById("resultArea");
 
+// Pure logic lives in analysis.js; environment settings live in config.js.
+const analysis = window.ThreatLensAnalysis;
+const config = window.THREATLENS_CONFIG || {};
 
-urlForm.addEventListener("submit", function (event) {
 
-    event.preventDefault();
+// Visual identity for each verdict state. This mapping is fail-safe:
+// anything that is not an explicit, recognised verdict becomes "unknown".
+const RESULT_STATES = {
 
-    const enteredURL = urlInput.value.trim();
+    safe: {
+        title: "Safe",
+        icon: "shield-check",
+        description: "No threat was detected for this URL."
+    },
 
-    resultArea.classList.add("visible");
+    suspicious: {
+        title: "Suspicious",
+        icon: "alert-triangle",
+        description: "This URL was flagged as suspicious. Proceed with caution."
+    },
+
+    dangerous: {
+        title: "Dangerous",
+        icon: "shield-alert",
+        description: "This URL was classified as dangerous. Do not open it."
+    },
+
+    unknown: {
+        title: "Unable to Verify",
+        icon: "help-circle",
+        description: "ThreatLens could not verify this URL right now."
+    }
+
+};
+
+const DEFAULT_BUTTON_HTML = `
+    Check URL
+    <i data-lucide="arrow-right"></i>
+`;
+
+let isAnalyzing = false;
+
+
+function setButtonLoading(loading) {
+
+    checkButton.disabled = loading;
+
+    checkButton.innerHTML = loading ? "Checking..." : DEFAULT_BUTTON_HTML;
+
+    if (!loading && window.lucide) {
+        lucide.createIcons();
+    }
+
+}
+
+
+function resetResultArea() {
+
+    resultArea.className = "result-area";
+
+    resultArea.style.borderColor = "";
+
+    resultArea.style.background = "";
 
     resultArea.textContent = "";
 
+}
 
-    // Validate URL format
-    try {
 
-        const parsedURL = new URL(enteredURL);
+function showLoading(message) {
 
-        if (
-            parsedURL.protocol !== "http:" &&
-            parsedURL.protocol !== "https:"
-        ) {
-            throw new Error("Unsupported URL protocol");
-        }
+    resetResultArea();
 
-    } catch (error) {
+    resultArea.classList.add("visible");
+
+    resultArea.innerHTML = `
+        <div class="result-loading">
+            <span class="result-spinner" aria-hidden="true"></span>
+            ${message}
+        </div>
+    `;
+
+}
+
+
+function renderResult(result) {
+
+    resetResultArea();
+
+    const state = RESULT_STATES[result.state] || RESULT_STATES.unknown;
+
+    resultArea.classList.add("visible", "result-" + result.state);
+
+
+    const headline = document.createElement("div");
+    headline.className = "result-headline";
+
+    const icon = document.createElement("i");
+    icon.setAttribute("data-lucide", state.icon);
+    headline.appendChild(icon);
+
+    const title = document.createElement("span");
+    title.className = "result-title";
+    title.textContent = state.title;
+    headline.appendChild(title);
+
+    resultArea.appendChild(headline);
+
+
+    // The description explains an UNKNOWN state using the real reason;
+    // otherwise it states the verdict category. No threat explanation is invented.
+    const description = document.createElement("p");
+    description.className = "result-description";
+    description.textContent = (result.state === "unknown" && result.message)
+        ? result.message
+        : state.description;
+    resultArea.appendChild(description);
+
+
+    // The risk score is only shown for a verified verdict that returned one.
+    if (result.state !== "unknown" && typeof result.score === "number") {
+
+        const scoreLine = document.createElement("div");
+        scoreLine.className = "result-score";
+
+        const scoreLabel = document.createElement("span");
+        scoreLabel.textContent = "Risk score";
+
+        const scoreValue = document.createElement("strong");
+        scoreValue.textContent = Math.round(result.score * 100) + "%";
+
+        scoreLine.appendChild(scoreLabel);
+        scoreLine.appendChild(scoreValue);
+        resultArea.appendChild(scoreLine);
+
+    }
+
+
+    // Only reasons actually returned by the API are displayed.
+    if (Array.isArray(result.reasons) && result.reasons.length > 0) {
+
+        const list = document.createElement("ul");
+        list.className = "result-reasons";
+
+        result.reasons.forEach(function (reason) {
+
+            const item = document.createElement("li");
+
+            if (reason.code) {
+                const code = document.createElement("span");
+                code.className = "reason-code";
+                code.textContent = reason.code;
+                item.appendChild(code);
+            }
+
+            const label = document.createElement("span");
+            label.className = "reason-label";
+            label.textContent = reason.label || reason.code;
+            item.appendChild(label);
+
+            list.appendChild(item);
+
+        });
+
+        resultArea.appendChild(list);
+
+    }
+
+    if (window.lucide) {
+        lucide.createIcons();
+    }
+
+}
+
+
+urlForm.addEventListener("submit", async function (event) {
+
+    event.preventDefault();
+
+    // Prevent duplicate submissions while a request is running.
+    if (isAnalyzing) {
+        return;
+    }
+
+    const enteredURL = urlInput.value.trim();
+
+    if (!analysis) {
+
+        resetResultArea();
+
+        resultArea.classList.add("visible", "result-unknown");
 
         resultArea.textContent =
-            "Please enter a valid website URL beginning with http:// or https://.";
+            "ThreatLens analysis is unavailable in this browser.";
 
-        resultArea.style.borderColor = "#E65353";
+        return;
 
-        resultArea.style.background = "rgba(230, 83, 83, 0.08)";
+    }
+
+    const validation = analysis.validateUrlInput(enteredURL);
+
+    if (!validation.ok) {
+
+        resetResultArea();
+
+        resultArea.classList.add("visible", "result-unknown");
+
+        resultArea.textContent = validation.message;
 
         return;
 
     }
 
 
-    // Backend is not connected yet.
-    // Do not generate fake ML predictions.
+    isAnalyzing = true;
+    setButtonLoading(true);
+    showLoading("Analyzing this URL...");
 
-    checkButton.disabled = true;
+    let result;
 
-    checkButton.innerHTML = `
-        Checking...
-    `;
+    try {
 
-    resultArea.style.borderColor = "rgba(244, 185, 66, 0.3)";
+        result = await analysis.analyzeUrl(enteredURL, {
+            apiBaseUrl: config.apiBaseUrl,
+            analyzePath: config.analyzePath,
+            clientVersion: config.clientVersion,
+            timeoutMs: config.requestTimeoutMs,
+            fetchImpl: (typeof fetch === "function") ? fetch.bind(window) : null
+        });
 
-    resultArea.style.background = "rgba(244, 185, 66, 0.07)";
+    } catch (error) {
 
-    resultArea.textContent =
-        "URL format is valid. Threat analysis is not available yet because the detection backend has not been connected.";
+        // analyzeUrl is fail-safe; this guards against unexpected throws.
+        result = {
+            state: "unknown",
+            score: null,
+            reasons: [],
+            message: "ThreatLens could not verify this URL. Please try again."
+        };
 
+    } finally {
 
-    checkButton.disabled = false;
+        isAnalyzing = false;
+        setButtonLoading(false);
 
-    checkButton.innerHTML = `
-        Check URL
-        <i data-lucide="arrow-right"></i>
-    `;
-
-    if (window.lucide) {
-        lucide.createIcons();
     }
+
+    renderResult(result);
 
 });
 
