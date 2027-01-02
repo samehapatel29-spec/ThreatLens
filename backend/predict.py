@@ -1,4 +1,5 @@
 import ipaddress
+import re
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -26,6 +27,25 @@ VERDICT_DANGEROUS = "DANGEROUS"
 VERDICT_UNKNOWN = "UNKNOWN"
 
 
+# --- URL contract (P4-01 / B-03) -------------------------------------------
+# Only http/https are accepted. Explicit non-http(s) schemes and userinfo are
+# rejected. Validation is purely lexical: the submitted URL is never fetched,
+# and the URL is never echoed in errors so embedded credentials are not leaked.
+_ALLOWED_SCHEMES = {"http", "https"}
+
+_SCHEME_WITH_AUTHORITY_RE = re.compile(r"^([A-Za-z][A-Za-z0-9+.\-]*)://")
+_SCHEME_OPAQUE_RE = re.compile(r"^([A-Za-z][A-Za-z0-9+.\-]*):")
+_HOST_PORT_ONLY_RE = re.compile(
+    r"^(?:localhost|(?:[A-Za-z0-9\-]+\.)+[A-Za-z0-9\-]+):\d+$"
+)
+_HOSTNAME_RE = re.compile(r"^[a-z0-9.\-]+$")
+
+_INVALID_URL_MESSAGE = "Please provide a valid URL."
+_UNSUPPORTED_SCHEME_MESSAGE = "Only http:// and https:// URLs are supported."
+_USERINFO_MESSAGE = "URLs containing a username or password are not supported."
+_IPV6_UNSUPPORTED_MESSAGE = "IPv6 address URLs are not supported."
+
+
 # Registered-domain extraction uses the fixed Public Suffix List already used
 # for domain-disjoint training, so allowlist matching follows real suffix rules.
 _PSL_PATH = Path("dataset/public_suffix_list.dat").resolve()
@@ -40,6 +60,110 @@ _MODEL = None
 _FEATURE_NAMES = None
 _MODEL_VERSION = None
 _VERIFIED_DOMAINS = None
+
+
+def _is_valid_host(host):
+    """Lexical hostname check. Performs no DNS or network access."""
+    if not host or len(host) > 253 or ".." in host:
+        return False
+
+    labels = host.split(".")
+
+    if any(not label or len(label) > 63 for label in labels):
+        return False
+
+    # RFC 1123: a label must not begin or end with a hyphen.
+    if any(label.startswith("-") or label.endswith("-") for label in labels):
+        return False
+
+    # A numeric host must be a real IPv4 address (rejects 256.256.256.256).
+    if all(label.isdigit() for label in labels):
+        try:
+            ipaddress.ip_address(host)
+            return True
+        except ValueError:
+            return False
+
+    return _HOSTNAME_RE.match(host) is not None
+
+
+def _normalize_url(url):
+    """Validate the frozen URL contract and return the normalized URL string.
+
+    Rejects any non-http(s) scheme, userinfo, or missing/malformed hostname.
+    Input without a scheme keeps the historical http default. Never fetches the
+    URL and never echoes it back in the raised message.
+    """
+    if not isinstance(url, str) or not url.strip():
+        raise ValueError(_INVALID_URL_MESSAGE)
+
+    url = url.strip()
+
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in url):
+        raise ValueError(_INVALID_URL_MESSAGE)
+
+    authority = _SCHEME_WITH_AUTHORITY_RE.match(url)
+
+    if authority:
+        if authority.group(1).lower() not in _ALLOWED_SCHEMES:
+            raise ValueError(_UNSUPPORTED_SCHEME_MESSAGE)
+
+        normalized = url
+
+    elif _HOST_PORT_ONLY_RE.match(url):
+        # "host:port" without a scheme keeps the legacy http default.
+        normalized = "http://" + url
+
+    else:
+        opaque = _SCHEME_OPAQUE_RE.match(url)
+
+        if opaque and opaque.group(1).lower() not in _ALLOWED_SCHEMES:
+            raise ValueError(_UNSUPPORTED_SCHEME_MESSAGE)
+
+        normalized = url if opaque else "http://" + url
+
+    try:
+        parsed = urlparse(normalized)
+    except ValueError:
+        # urllib raises on a malformed bracketed host; keep the message static
+        # so the submitted URL is never echoed back.
+        raise ValueError(_INVALID_URL_MESSAGE)
+
+    if parsed.scheme.lower() not in _ALLOWED_SCHEMES:
+        raise ValueError(_UNSUPPORTED_SCHEME_MESSAGE)
+
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError(_USERINFO_MESSAGE)
+
+    # Contract decision: IPv6 literal hosts are rejected. ThreatLens is a
+    # domain/apex-oriented detector with no registrable domain for a bare IP
+    # literal, so bracketed authorities are refused explicitly instead of
+    # being partially supported. Detected by the leading "[" of the authority.
+    if parsed.netloc.startswith("["):
+        raise ValueError(_IPV6_UNSUPPORTED_MESSAGE)
+
+    # Reject non-numeric, out-of-range or zero ports. urllib raises on a
+    # malformed/out-of-range port; that exception is swallowed so the port
+    # string is never echoed back in the validation error.
+    try:
+        port = parsed.port
+    except ValueError:
+        raise ValueError(_INVALID_URL_MESSAGE)
+
+    # An empty port (trailing colon, e.g. "http://host:") is rejected instead
+    # of being silently dropped, so the authority is never ambiguous.
+    if port is None and parsed.netloc.endswith(":"):
+        raise ValueError(_INVALID_URL_MESSAGE)
+
+    if port is not None and not 1 <= port <= 65535:
+        raise ValueError(_INVALID_URL_MESSAGE)
+
+    host = (parsed.hostname or "").lower().rstrip(".")
+
+    if not _is_valid_host(host):
+        raise ValueError(_INVALID_URL_MESSAGE)
+
+    return normalized
 
 
 def _extract_host(url):
@@ -218,13 +342,13 @@ def _build_result(url, verdict, score, reasons):
 
 
 def predict_url(url):
-    if not url or not url.strip():
-        raise ValueError("Please provide a valid URL.")
+    # Enforce the URL contract first (fail fast, before any model work).
+    url = _normalize_url(url)
 
     host = _extract_host(url)
 
     if not host:
-        raise ValueError("Please provide a valid URL.")
+        raise ValueError(_INVALID_URL_MESSAGE)
 
     # Best-effort raw model score. The value is never rescaled; it is only
     # used for verdict thresholds and left unchanged in the response.
