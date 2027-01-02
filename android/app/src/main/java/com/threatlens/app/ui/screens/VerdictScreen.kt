@@ -144,6 +144,7 @@ fun VerdictScreen(
     response: AnalysisResponse,
     onCheckAnother: () -> Unit,
     onRetry: () -> Unit,
+    onOpenInBrowser: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val presentation = verdictPresentation(response.verdict, response.statusNote)
@@ -167,6 +168,10 @@ fun VerdictScreen(
                                 onClick = onRetry,
                             )
                         }
+                        SecondaryOutlineButton(
+                    text = "Open in Browser",
+                    onClick = onOpenInBrowser,
+                )
                         PrimaryCtaButton(
                             text = "Check Another URL",
                             onClick = onCheckAnother,
